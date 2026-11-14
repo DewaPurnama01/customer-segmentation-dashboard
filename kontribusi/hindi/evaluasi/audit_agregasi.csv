@@ -1,0 +1,9 @@
+kolom,selisih_maksimum,sesuai
+silhouette_mean,8.326672684688674e-17,True
+silhouette_std,1.0321604682062002e-16,True
+dbi_mean,4.440892098500626e-16,True
+dbi_std,1.437652080715779e-16,True
+inertia_mean,1.8189894035458565e-12,True
+inertia_std,2.0398127631438e-12,True
+min_cluster,0.0,True
+runs,0.0,True
