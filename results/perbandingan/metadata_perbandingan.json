@@ -1,0 +1,29 @@
+{
+  "feature_set": "FS1",
+  "features": [
+    "Income",
+    "CCAvg",
+    "Mortgage"
+  ],
+  "preprocessing": "P2",
+  "n_clusters": 3,
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "n_samples": 5000,
+  "kmeans_initializations_per_seed": 20,
+  "kmedoids_initializations_per_seed": 1,
+  "kmedoids_algorithm": "FasterPAM",
+  "distance_metric": "euclidean",
+  "distance_matrix_seconds": 0.820439000002807,
+  "timing_scope": "Waktu clustering per metode. Preprocessing, matriks jarak, dan evaluasi berada di luar waktu clustering."
+}
