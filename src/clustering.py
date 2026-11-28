@@ -12,6 +12,8 @@ Parameter mengikuti rancangan penelitian TK 1:
 - random_state: 0 sampai 9
 """
 
+import numbers
+
 import numpy as np
 import pandas as pd
 
@@ -41,6 +43,14 @@ def get_clustering_configurations():
         "parameters": KMEANS_PARAMETERS.copy(),
     }
 
+def _is_integer(value):
+    """
+    Memeriksa apakah nilai berupa bilangan bulat (termasuk tipe NumPy).
+    """
+    return (
+        isinstance(value, numbers.Integral)
+        and not isinstance(value, bool)
+    )
 
 def validate_clustering_input(X, n_clusters, random_state):
     """
@@ -62,7 +72,10 @@ def validate_clustering_input(X, n_clusters, random_state):
             "Data mengandung nilai NaN atau tak hingga."
         )
 
-    if not isinstance(n_clusters, int) or n_clusters < 2:
+    if not _is_integer(n_clusters):
+        raise ValueError("Jumlah cluster harus berupa bilangan bulat.")
+
+    if n_clusters < 2:
         raise ValueError("Jumlah cluster minimal adalah 2.")
 
     if n_clusters >= X.shape[0]:
@@ -70,7 +83,7 @@ def validate_clustering_input(X, n_clusters, random_state):
             "Jumlah cluster harus lebih kecil daripada jumlah data."
         )
 
-    if not isinstance(random_state, int) or random_state < 0:
+    if not _is_integer(random_state) or random_state < 0:
         raise ValueError("Random state harus berupa bilangan bulat nonnegatif.")
 
 
