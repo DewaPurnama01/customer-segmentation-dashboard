@@ -1,0 +1,13 @@
+fs,pp,baris,fitur,sama_dengan_eksperimen,transform_tanpa_fit_sama,biner_tetap
+FS1,P1,5000,3,True,True,True
+FS1,P2,5000,3,True,True,True
+FS1,P3,5000,3,True,True,True
+FS2,P1,5000,5,True,True,True
+FS2,P2,5000,5,True,True,True
+FS2,P3,5000,5,True,True,True
+FS3,P1,5000,7,True,True,True
+FS3,P2,5000,7,True,True,True
+FS3,P3,5000,7,True,True,True
+FS4,P1,5000,9,True,True,True
+FS4,P2,5000,9,True,True,True
+FS4,P3,5000,9,True,True,True
