@@ -394,7 +394,7 @@ elif page == "Data & EDA":
             ("Missing values", f"{int(df.isna().sum().sum()):,}", None),
             ("Duplikasi baris", f"{int(df.duplicated().sum()):,}", None)
         ])
-        tabs = st.tabs(["Ringkasan", "Distribusi", "Korelasi", "Data mentah"])
+        tabs = st.tabs(["Ringkasan", "Distribusi", "Korelasi", "Audit domain & outlier", "Data mentah"])
         with tabs[0]:
             section_title("Struktur variabel", "Tipe data, kelengkapan, dan jumlah nilai unik setiap kolom.")
             structure = pd.DataFrame({
@@ -446,6 +446,46 @@ elif page == "Data & EDA":
             st.plotly_chart(fig, use_container_width=True)
             st.caption("Nilai mendekati 1 menunjukkan hubungan linear positif, mendekati −1 negatif, dan mendekati 0 hubungan linear yang lemah.")
         with tabs[3]:
+            st.markdown("#### Pemeriksaan nilai domain")
+            st.caption("Audit ini menandai nilai yang perlu ditinjau. Tidak ada baris atau outlier yang dihapus otomatis.")
+            domain_rows = []
+            for col in ["Income", "CCAvg", "Mortgage"]:
+                if col in df.columns:
+                    values = pd.to_numeric(df[col], errors="coerce")
+                    domain_rows.append({"Variabel": col, "Nilai negatif": int((values < 0).sum()), "Nilai nol": int((values == 0).sum()), "Nilai positif": int((values > 0).sum()), "Missing/non-numerik": int(values.isna().sum())})
+            if domain_rows:
+                st.dataframe(pd.DataFrame(domain_rows), use_container_width=True, hide_index=True)
+                st.caption("Income, CCAvg, dan Mortgage merupakan fitur finansial. Nilai negatif tidak sesuai domain dan ditolak pada preprocessing. Nilai nol tetap dipertahankan sebagai kondisi yang mungkin valid.")
+            if "Experience" in df.columns:
+                exp = pd.to_numeric(df["Experience"], errors="coerce")
+                st.metric("Experience negatif", f"{int((exp < 0).sum()):,}")
+                st.caption("Experience tidak digunakan pada FS1–FS4. Nilai negatif ditampilkan sebagai temuan kualitas data, bukan otomatis diubah.")
+            if "ZIP Code" in df.columns:
+                zip_values = pd.to_numeric(df["ZIP Code"], errors="coerce")
+                st.markdown("#### Audit ZIP Code")
+                z1, z2, z3 = st.columns(3)
+                z1.metric("ZIP unik", f"{zip_values.nunique():,}")
+                z2.metric("ZIP kosong/tidak numerik", f"{int(zip_values.isna().sum()):,}")
+                z3.metric("ZIP di luar rentang", f"{int((zip_values.notna() & ((zip_values < 0) | (zip_values > 99999))).sum()):,}")
+                st.caption("ZIP Code diperlakukan sebagai atribut geografis/identifikasi dan tidak dimasukkan ke feature set clustering.")
+            st.markdown("#### Ringkasan kandidat outlier dengan metode IQR")
+            outlier_rows = []
+            for col in df.select_dtypes(include=np.number).columns:
+                if col in ["ID", "ZIP Code"]:
+                    continue
+                vals = pd.to_numeric(df[col], errors="coerce").dropna()
+                if vals.empty:
+                    continue
+                q1, median, q3 = vals.quantile([.25, .5, .75])
+                iqr = q3 - q1
+                lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+                count = int(((vals < lower) | (vals > upper)).sum()) if iqr > 0 else 0
+                outlier_rows.append({"Variabel": col, "Q1": q1, "Median": median, "Q3": q3, "Batas bawah": lower, "Batas atas": upper, "Kandidat outlier": count, "Persentase (%)": count / len(vals) * 100})
+            if outlier_rows:
+                st.dataframe(pd.DataFrame(outlier_rows).round(3), use_container_width=True, hide_index=True)
+                st.download_button("Unduh audit IQR (CSV)", data=dataframe_to_csv_bytes(pd.DataFrame(outlier_rows)), file_name="audit_outlier_iqr.csv", mime="text/csv")
+            st.info("Kandidat outlier berdasarkan batas 1,5 × IQR bukan bukti kesalahan data. Pertimbangkan konteks bisnis dan distribusi sebelum menentukan perlakuan. Proyek ini tidak melakukan penghapusan outlier otomatis.")
+        with tabs[4]:
             st.markdown("#### Seluruh baris dataset")
             st.dataframe(df,use_container_width=True,height=520,hide_index=True)
             st.download_button("Unduh dataset aktif (CSV)",data=dataframe_to_csv_bytes(df),file_name="dataset_aktif.csv",mime="text/csv")
@@ -705,6 +745,24 @@ elif page == "Evaluation":
                 st.markdown("#### Rata-rata metrik untuk setiap nilai K")
                 st.dataframe(grouped.round(5),use_container_width=True,hide_index=True)
                 st.caption("Silhouette lebih tinggi umumnya lebih baik; Davies-Bouldin lebih rendah umumnya lebih baik. Inertia digunakan untuk melihat pola penurunan pada metode Elbow.")
+                elbow_path = ROOT / "kontribusi" / "hindi" / "evaluasi" / "elbow_k1_k10.csv"
+                if elbow_path.exists():
+                    try:
+                        elbow_reference = pd.read_csv(elbow_path)
+                        # Nama kolom mengikuti artefak kontribusi: fs, pp, k, inertia_mean.
+                        elbow_reference = elbow_reference.rename(columns={"fs": "feature_set", "pp": "preprocessing", "k": "n_clusters", "inertia_mean": "inertia"})
+                        required_elbow = {"feature_set", "preprocessing", "n_clusters", "inertia"}
+                        if required_elbow.issubset(elbow_reference.columns):
+                            elbow_subset = elbow_reference[(elbow_reference.feature_set == fs) & (elbow_reference.preprocessing == prep)].copy()
+                            if not elbow_subset.empty:
+                                elbow_subset = elbow_subset.sort_values("n_clusters")
+                                st.markdown("#### Kurva Elbow dengan baseline K=1")
+                                elbow_fig = px.line(elbow_subset, x="n_clusters", y="inertia", markers=True)
+                                elbow_fig.update_layout(title=f"Elbow {fs} · {prep} (artefak evaluasi K=1–10)", xaxis_title="Jumlah cluster (K)", yaxis_title="Inertia", height=320, margin=dict(l=10,r=10,t=50,b=10))
+                                st.plotly_chart(elbow_fig, use_container_width=True)
+                                st.caption("Kurva ini memakai artefak elbow_k1_k10.csv agar baseline K=1 terlihat. K=1 tidak ditambahkan ke 1.080 percobaan utama (K=2–10).")
+                    except Exception as elbow_error:
+                        st.warning(f"Artefak Elbow K=1–10 tidak dapat dibaca: {elbow_error}")
             st.divider()
             st.markdown("#### Perbandingan kelompok fitur")
             kfs=st.selectbox("Jumlah K",list(range(2,11)),index=1,key="eval_kfs")
