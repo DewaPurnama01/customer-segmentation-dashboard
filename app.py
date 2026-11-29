@@ -65,10 +65,14 @@ from src.export import (
 # =====================================================
 
 st.set_page_config(
-    page_title="Customer Segmentation Dashboard",
-    page_icon="📊",
+    page_title="Segmentasi Nasabah",
     layout="wide",
     initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    f"<style>{(Path(__file__).resolve().parent / 'assets' / 'style.css').read_text(encoding='utf-8')}</style>",
+    unsafe_allow_html=True,
 )
 
 
@@ -122,8 +126,8 @@ if "clustering_config" not in st.session_state:
 # 3. SIDEBAR DAN NAVIGASI
 # =====================================================
 
-st.sidebar.title("Customer Segmentation")
-st.sidebar.caption("Bank Customer Analysis")
+st.sidebar.title("Segmentasi Nasabah")
+st.sidebar.caption("ANALITIK NASABAH BANK")
 
 st.sidebar.divider()
 
@@ -142,10 +146,10 @@ selected_page = st.sidebar.radio(
 
 st.sidebar.divider()
 
-st.sidebar.subheader("Upload Dataset")
+st.sidebar.subheader("Data Nasabah")
 
 uploaded_file = st.sidebar.file_uploader(
-    "Unggah dataset nasabah (CSV)",
+    "Pilih file dataset (CSV)",
     type=["csv"],
     help="Unggah dataset Bank Personal Loan Modelling.",
 )
@@ -197,18 +201,19 @@ validation = st.session_state["validation"]
 # 5. HEADER APLIKASI
 # =====================================================
 
-st.title("Customer Segmentation Dashboard")
-
 st.markdown(
     """
-    Sistem analisis segmentasi nasabah bank menggunakan
-    algoritma **K-Means Clustering** berdasarkan
-    karakteristik finansial dan demografis.
-    """
+    <section class="page-masthead" aria-label="Segmentasi nasabah">
+        <div class="masthead-copy">
+            <p class="masthead-kicker">Analisis data / Perbankan</p>
+            <h1>Segmentasi nasabah</h1>
+            <p>Kelompokkan nasabah berdasarkan karakteristik finansial dan demografis, lalu tinjau profil setiap kelompok.</p>
+        </div>
+        <p class="masthead-index">K-Means<br>Analisis pelanggan</p>
+    </section>
+    """,
+    unsafe_allow_html=True,
 )
-
-st.divider()
-
 
 # =====================================================
 # 6. HALAMAN DASHBOARD
@@ -216,7 +221,7 @@ st.divider()
 
 if selected_page == "Dashboard":
 
-    st.header("Dashboard")
+    st.header("Ringkasan")
 
     st.write(
         "Selamat datang di aplikasi segmentasi nasabah bank."
@@ -294,7 +299,7 @@ if selected_page == "Dashboard":
 
 elif selected_page == "Data & EDA":
 
-    st.header("Data & Exploratory Data Analysis")
+    st.header("Data & Analisis Eksploratif")
 
     if df is None:
 
@@ -1111,7 +1116,7 @@ elif selected_page == "Evaluation":
 
 elif selected_page == "Cluster Profiling":
 
-    st.title("Cluster Profiling")
+    st.title("Profil Cluster")
 
     st.write(
         "Halaman ini menampilkan karakteristik dan distribusi "
@@ -1456,7 +1461,7 @@ elif selected_page == "Cluster Profiling":
 
 
 elif selected_page == "Export":
-    st.header("Export Results")
+    st.header("Ekspor Hasil")
 
     st.write(
         "Unduh dataset hasil clustering dan laporan lengkap "
