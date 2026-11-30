@@ -1,1637 +1,929 @@
-
 """
-Aplikasi Dashboard Segmentasi Nasabah Bank
-Menggunakan Algoritma K-Means Clustering.
-
-Kelompok 4 - Proyek Sains Data
+Customer Segmentation Dashboard — Kelompok 4
+Frontend refresh compatible with the current main branch APIs.
+Core data/ML modules are intentionally kept unchanged.
 """
-
+from pathlib import Path
+import hashlib
 import streamlit as st
 import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
 
-from pathlib import Path
-
-from src.visualization import (
-    load_experiment_results,
-    plot_elbow_curve,
-    plot_silhouette_score,
-    plot_davies_bouldin,
-    compare_feature_sets,
-    compare_preprocessing,
-)
-
-from src.data_preprocessing import (
-    load_dataset,
-    validate_dataset,
-    prepare_dataset,
-)
-
-from src.feature_selection import (
-    select_features,
-    get_feature_sets,
-)
-
-from src.scaling import (
-    preprocess_features,
-    get_preprocessing_scenarios,
-)
-
-from src.clustering import (
-    run_kmeans,
-    get_cluster_sizes,
-)
-
-from src.evaluation import (
-    evaluate_clustering,
-)
-
+from src.data_preprocessing import load_dataset, validate_dataset, prepare_dataset
+from src.feature_selection import select_features, get_feature_set_information
+from src.scaling import preprocess_features, get_preprocessing_scenarios
+from src.clustering import run_kmeans, get_cluster_sizes
+from src.kmedoids_model import run_kmedoids
+from sklearn.metrics import silhouette_score, davies_bouldin_score
+from src.evaluation import evaluate_clustering
 from src.cluster_profiling import (
-    create_clustered_dataset,
-    get_cluster_distribution,
-    get_cluster_profile,
+    create_clustered_dataset, get_cluster_distribution, get_cluster_profile
 )
+from src.visualization import load_experiment_results
+from src.export import dataframe_to_csv_bytes, create_excel_export
 
-from src.cluster_profiling import (
-    get_cluster_distribution,
-)
-
-from src.export import (
-    dataframe_to_csv_bytes,
-    create_excel_export,
-)
-
-# =====================================================
-# 1. KONFIGURASI APLIKASI
-# =====================================================
+ROOT = Path(__file__).resolve().parent
+DATA_PATH = ROOT / "data" / "raw" / "Bank_Personal_Loan_Modelling.csv"
+RESULTS_PATH = ROOT / "results" / "experiments" / "experiment_results.csv"
 
 st.set_page_config(
-    page_title="Segmentasi Nasabah",
+    page_title="Customer Segmentation Dashboard",
+    page_icon="◈",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-st.markdown(
-    f"<style>{(Path(__file__).resolve().parent / 'assets' / 'style.css').read_text(encoding='utf-8')}</style>",
-    unsafe_allow_html=True,
-)
+# ---------- Design system ----------
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+:root { --ink:#17243A; --muted:#6B778C; --line:#E7EBF1; --orange:#E87524; --orange-soft:#FFF3E9; --navy:#17243A; --canvas:#F6F8FB; }
+html, body, [class*="css"] { font-family:'DM Sans',sans-serif; color:var(--ink); }
+.stApp { background:var(--canvas); }
+[data-testid="stHeader"] { background:rgba(246,248,251,.92); }
+.block-container { padding-top:1.65rem; padding-bottom:3rem; max-width:1500px; }
+h1,h2,h3,h4 { font-family:'Manrope',sans-serif; letter-spacing:-.035em; color:var(--ink); }
+h1 { font-size:2rem!important; font-weight:800!important; }
+h2 { font-size:1.45rem!important; font-weight:800!important; }
+h3 { font-size:1.08rem!important; font-weight:750!important; }
+p,li { color:#46546A; }
+[data-testid="stSidebar"] { background:#fff; border-right:1px solid var(--line); }
+[data-testid="stSidebar"] > div:first-child { padding-top:1.1rem; }
+[data-testid="stSidebar"] [data-testid="stRadio"] label { padding:.38rem .45rem; border-radius:9px; }
+[data-testid="stSidebar"] [data-testid="stRadio"] label:hover { background:#F5F7FA; }
+[data-testid="stMetric"] { background:#fff; border:1px solid var(--line); padding:15px 17px; border-radius:13px; box-shadow:0 2px 8px rgba(25,39,62,.025); }
+[data-testid="stMetricLabel"] { color:#748096; font-size:.78rem; font-weight:600; }
+[data-testid="stMetricValue"] { color:var(--ink); font-family:'Manrope',sans-serif; font-weight:800; }
+div[data-testid="stVerticalBlockBorderWrapper"] { border-radius:14px; border-color:var(--line); background:#fff; }
+.stButton > button, .stDownloadButton > button { border-radius:9px; font-weight:700; min-height:2.55rem; }
+.stButton > button[kind="primary"] { background:var(--orange); border-color:var(--orange); }
+.stButton > button[kind="primary"]:hover { background:#D96518; border-color:#D96518; }
+.stDownloadButton > button { background:#fff; border:1px solid #F0A16B; color:#B95614; }
+[data-testid="stDataFrame"] { border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+hr { border-color:var(--line); }
+.eyebrow { color:var(--orange); text-transform:uppercase; letter-spacing:.13em; font-size:.68rem; font-weight:800; margin-bottom:.35rem; }
+.page-subtitle { color:var(--muted); margin-top:-.65rem; margin-bottom:1.15rem; font-size:.93rem; }
+.hero { background:linear-gradient(115deg,#17243A 0%,#263C5A 100%); padding:25px 28px; border-radius:17px; color:#fff; margin-bottom:18px; }
+.hero h2 { color:#fff!important; margin:0 0 5px 0; }
+.hero p { color:#D8E0EC; margin:0; }
+.info-card { background:#fff; border:1px solid var(--line); border-radius:13px; padding:16px 18px; height:100%; }
+.info-card h4 { margin:0 0 7px 0; font-size:.94rem; }
+.info-card p { margin:0; font-size:.84rem; line-height:1.55; }
+.step-pill { display:inline-block; border:1px solid #F4C7A8; color:#B95614; background:var(--orange-soft); padding:4px 9px; border-radius:30px; font-size:.72rem; font-weight:700; }
+.small-muted { color:var(--muted); font-size:.8rem; }
+.footer { border-top:1px solid var(--line); margin-top:2rem; padding-top:1rem; color:#8993A3; font-size:.75rem; }
+</style>
+""", unsafe_allow_html=True)
 
+# ---------- State and helpers ----------
+DEFAULTS = {
+    "dataset": None, "validation": None, "dataset_name": None,
+    "selected_feature_set": "FS1", "selected_preprocessing": "P1",
+    "processed_features": None, "preprocessing_completed": False,
+    "clustering_model": None, "cluster_labels": None,
+    "clustered_dataset": None, "clustering_metrics": None,
+    "cluster_sizes": None, "clustering_config": None, "dataset_fingerprint": None,
+    "clustering_model_name": None,
+    "active_model_choice": "K-Means", "active_k_choice": 3, "active_seed_choice": 0,
+    "cluster_anchor_indices": None, "cluster_projection": None,
+}
+for key, value in DEFAULTS.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
-# =====================================================
-# 2. INISIALISASI SESSION STATE
-# =====================================================
+def clear_downstream():
+    for key in ["processed_features", "preprocessing_completed", "clustering_model",
+                "cluster_labels", "clustered_dataset", "clustering_metrics",
+                "cluster_sizes", "clustering_config", "clustering_model_name", "cluster_anchor_indices", "cluster_projection"]:
+        st.session_state[key] = DEFAULTS[key]
 
-if "dataset" not in st.session_state:
-    st.session_state["dataset"] = None
+def set_dataset(raw, name, fingerprint=None):
+    report = validate_dataset(raw)
+    if not report.get("is_valid"):
+        st.session_state.dataset = None
+        st.session_state.validation = report
+        st.session_state.dataset_name = name
+        clear_downstream()
+        return False
+    st.session_state.dataset = prepare_dataset(raw)
+    st.session_state.validation = report
+    st.session_state.dataset_name = name
+    st.session_state.dataset_fingerprint = fingerprint or name
+    clear_downstream()
+    return True
 
-if "validation" not in st.session_state:
-    st.session_state["validation"] = None
+def section_title(title, description=None):
+    st.markdown(f"## {title}")
+    if description:
+        st.markdown(f'<div class="page-subtitle">{description}</div>', unsafe_allow_html=True)
 
-if "dataset_name" not in st.session_state:
-    st.session_state["dataset_name"] = None
-    
-# Konfigurasi preprocessing.
-if "selected_feature_set" not in st.session_state:
-    st.session_state["selected_feature_set"] = "FS1"
+def page_header(kicker, title, subtitle):
+    st.markdown(f'<div class="eyebrow">{kicker}</div>', unsafe_allow_html=True)
+    st.title(title)
+    st.markdown(f'<div class="page-subtitle">{subtitle}</div>', unsafe_allow_html=True)
 
-if "selected_preprocessing" not in st.session_state:
-    st.session_state["selected_preprocessing"] = "P1"
+def show_validation(report):
+    if not report:
+        return
+    for item in report.get("information", []) or []:
+        st.info(item)
+    for item in report.get("warnings", []) or []:
+        st.warning(item)
 
-if "processed_features" not in st.session_state:
-    st.session_state["processed_features"] = None
+def show_empty_state(message, next_step="Unggah dataset melalui panel di sebelah kiri untuk melanjutkan."):
+    st.info(f"**Belum tersedia.** {message}\n\n{next_step}")
 
-if "preprocessing_completed" not in st.session_state:
-    st.session_state["preprocessing_completed"] = False
+def metric_cards(items):
+    cols = st.columns(len(items))
+    for col, (label, value, help_text) in zip(cols, items):
+        col.metric(label, value, help=help_text)
 
-# Hasil clustering.
-if "clustering_model" not in st.session_state:
-    st.session_state["clustering_model"] = None
+def persist_model_choice():
+    st.session_state["active_model_choice"] = st.session_state.get("clustering_model_choice", "K-Means")
 
-if "cluster_labels" not in st.session_state:
-    st.session_state["cluster_labels"] = None
+def persist_k_choice():
+    st.session_state["active_k_choice"] = int(st.session_state.get("clustering_k", 3))
 
-if "clustered_dataset" not in st.session_state:
-    st.session_state["clustered_dataset"] = None
+def persist_seed_choice():
+    st.session_state["active_seed_choice"] = int(st.session_state.get("clustering_seed", 0))
 
-if "clustering_metrics" not in st.session_state:
-    st.session_state["clustering_metrics"] = None
-
-if "cluster_sizes" not in st.session_state:
-    st.session_state["cluster_sizes"] = None
-
-if "clustering_config" not in st.session_state:
-    st.session_state["clustering_config"] = None
-
-
-# =====================================================
-# 3. SIDEBAR DAN NAVIGASI
-# =====================================================
-
-st.sidebar.title("Segmentasi Nasabah")
-st.sidebar.caption("ANALITIK NASABAH BANK")
-
-st.sidebar.divider()
-
-selected_page = st.sidebar.radio(
-    "Navigasi Menu",
-    [
-        "Dashboard",
-        "Data & EDA",
-        "Preprocessing",
-        "Clustering",
-        "Evaluation",
-        "Cluster Profiling",
-        "Export",
-    ],
-)
-
-st.sidebar.divider()
-
-st.sidebar.subheader("Data Nasabah")
-
-uploaded_file = st.sidebar.file_uploader(
-    "Pilih file dataset (CSV)",
-    type=["csv"],
-    help="Unggah dataset Bank Personal Loan Modelling.",
-)
-
-
-# =====================================================
-# 4. PROSES UPLOAD DAN VALIDASI DATASET
-# =====================================================
-
-if uploaded_file is not None:
-
-    try:
-        uploaded_file.seek(0)
-
-        raw_df = load_dataset(uploaded_file)
-
-        validation = validate_dataset(raw_df)
-
-        if validation["is_valid"]:
-
-            prepared_df = prepare_dataset(raw_df)
-
-            st.session_state["dataset"] = prepared_df
-            st.session_state["validation"] = validation
-            st.session_state["dataset_name"] = uploaded_file.name
-
-        else:
-
-            st.session_state["dataset"] = None
-            st.session_state["validation"] = validation
-            st.session_state["dataset_name"] = uploaded_file.name
-
-    except Exception as error:
-
-        st.session_state["dataset"] = None
-        st.session_state["validation"] = None
-
-        st.sidebar.error(
-            f"Gagal memproses dataset: {error}"
-        )
-
-
-# Mengambil dataset dari session state.
-df = st.session_state["dataset"]
-validation = st.session_state["validation"]
-
-
-# =====================================================
-# 5. HEADER APLIKASI
-# =====================================================
-
-st.markdown(
-    """
-    <section class="page-masthead" aria-label="Segmentasi nasabah">
-        <div class="masthead-copy">
-            <p class="masthead-kicker">Analisis data / Perbankan</p>
-            <h1>Segmentasi nasabah</h1>
-            <p>Kelompokkan nasabah berdasarkan karakteristik finansial dan demografis, lalu tinjau profil setiap kelompok.</p>
-        </div>
-        <p class="masthead-index">K-Means<br>Analisis pelanggan</p>
-    </section>
-    """,
-    unsafe_allow_html=True,
-)
-
-# =====================================================
-# 6. HALAMAN DASHBOARD
-# =====================================================
-
-if selected_page == "Dashboard":
-
-    st.header("Ringkasan")
-
-    st.write(
-        "Selamat datang di aplikasi segmentasi nasabah bank."
-    )
-
-    if df is None:
-
-        st.info(
-            "Silakan unggah dataset CSV melalui sidebar "
-            "untuk memulai proses analisis."
-        )
-
-        st.subheader("Tahapan Analisis")
-
-        col1, col2, col3 = st.columns(3)
-
-        col1.metric("Tahap 1", "Data & EDA")
-        col2.metric("Tahap 2", "K-Means")
-        col3.metric("Tahap 3", "Evaluasi")
-
+def get_projection_data(X, labels, model_name, model, medoid_indices=None, max_points=2500):
+    from sklearn.decomposition import PCA
+    values = np.asarray(X, dtype=float)
+    if values.ndim != 2 or values.shape[0] != len(labels) or values.shape[1] < 2:
+        raise ValueError("PCA membutuhkan minimal dua fitur dan jumlah baris yang sesuai dengan label.")
+    pca = PCA(n_components=2, random_state=0)
+    coords = pca.fit_transform(values)
+    full = pd.DataFrame({"PC1": coords[:, 0], "PC2": coords[:, 1], "Cluster": np.asarray(labels).astype(str)})
+    if len(full) > max_points:
+        rng = np.random.default_rng(17)
+        chosen = []
+        labels_array = np.asarray(labels)
+        for cluster_id in np.unique(labels_array):
+            members = np.flatnonzero(labels_array == cluster_id)
+            quota = max(1, int(round(max_points * len(members) / len(full))))
+            chosen.extend(rng.choice(members, size=min(quota, len(members)), replace=False).tolist())
+        if len(chosen) > max_points:
+            chosen = rng.choice(chosen, size=max_points, replace=False).tolist()
+        full = full.iloc[sorted(chosen)]
+    if model_name == "K-Means":
+        anchors = pca.transform(np.asarray(model.cluster_centers_, dtype=float))
+        anchor_labels = [str(i) for i in range(len(anchors))]
+        anchor_type = "Centroid"
     else:
-
-        st.success(
-            f"Dataset berhasil dimuat: "
-            f"{st.session_state['dataset_name']}"
-        )
-
-        col1, col2, col3 = st.columns(3)
-
-        col1.metric(
-            "Jumlah Nasabah",
-            f"{len(df):,}",
-        )
-
-        col2.metric(
-            "Jumlah Variabel",
-            len(df.columns),
-        )
-
-        col3.metric(
-            "Missing Values",
-            int(df.isnull().sum().sum()),
-        )
-
-        st.subheader("Pratinjau Dataset")
-
-        st.dataframe(
-            df.head(10),
-            use_container_width=True,
-        )
-
-        st.subheader("Informasi Validasi Dataset")
-
-        if validation:
-
-            if validation["warnings"]:
-
-                for warning in validation["warnings"]:
-                    st.warning(warning)
-
-            if validation["information"]:
-
-                for information in validation["information"]:
-                    st.info(information)
-
-            if not validation["warnings"]:
-                st.success(
-                    "Tidak ditemukan peringatan pada validasi dataset."
-                )
-
-
-# =====================================================
-# 7. HALAMAN DATA & EDA
-# =====================================================
-
-elif selected_page == "Data & EDA":
-
-    st.header("Data & Analisis Eksploratif")
-
-    if df is None:
-
-        st.warning("Unggah dataset terlebih dahulu.")
-
-    else:
-
-        st.subheader("Informasi Dataset")
-
-        col1, col2 = st.columns(2)
-
-        col1.metric("Jumlah Baris", f"{len(df):,}")
-        col2.metric("Jumlah Kolom", len(df.columns))
-
-        st.subheader("Struktur Kolom")
-
-        structure_df = pd.DataFrame({
-            "Nama Kolom": df.columns,
-            "Tipe Data": df.dtypes.astype(str).values,
-            "Missing Values": df.isnull().sum().values,
-        })
-
-        st.dataframe(
-            structure_df,
-            use_container_width=True,
-        )
-
-        st.subheader("Statistik Deskriptif")
-
-        st.dataframe(
-            df.describe().T,
-            use_container_width=True,
-        )
-
-        st.subheader("Pratinjau Data")
-
-        st.dataframe(
-            df,
-            use_container_width=True,
-        )
-
-
-
-# =====================================================
-# 8. HALAMAN PREPROCESSING
-# =====================================================
-
-elif selected_page == "Preprocessing":
-
-    st.header("Preprocessing")
-
-    if df is None:
-        st.warning("Unggah dataset terlebih dahulu.")
-
-    else:
-        st.write(
-            "Pilih kelompok fitur dan skenario preprocessing "
-            "yang akan digunakan dalam proses K-Means."
-        )
-
-        st.divider()
-
-        # Pilihan Feature Set dan preprocessing.
-        col1, col2 = st.columns(2)
-
-        with col1:
-            feature_set = st.selectbox(
-                "Pilih Feature Set",
-                options=["FS1", "FS2", "FS3", "FS4"],
-                index=["FS1", "FS2", "FS3", "FS4"].index(
-                    st.session_state["selected_feature_set"]
-                ),
-                help="Pilih kelompok fitur sesuai rancangan penelitian.",
-            )
-
-        with col2:
-            preprocessing = st.selectbox(
-                "Pilih Skenario Preprocessing",
-                options=["P1", "P2", "P3"],
-                index=["P1", "P2", "P3"].index(
-                    st.session_state["selected_preprocessing"]
-                ),
-                help="Pilih metode transformasi dan scaling.",
-            )
-
-        # Informasi skenario.
-        scenarios = get_preprocessing_scenarios()
-        scenario_info = scenarios[preprocessing]
-
-        st.subheader("Informasi Konfigurasi")
-
-        st.write(f"**Feature Set:** {feature_set}")
-        st.write(f"**Skenario:** {scenario_info['name']}")
-        st.write(
-            f"**Transformasi:** {scenario_info['transformation']}"
-        )
-        st.write(f"**Scaler:** {scenario_info['scaler']}")
-
-        # Menampilkan fitur yang akan digunakan.
-        selected_features_preview = select_features(
-            df,
-            feature_set,
-        )
-
-        st.subheader("Fitur yang Digunakan")
-
-        st.write(
-            f"Jumlah fitur: **{len(selected_features_preview.columns)}**"
-        )
-
-        st.dataframe(
-            pd.DataFrame({
-                "Nama Fitur": selected_features_preview.columns
-            }),
-            use_container_width=True,
-            hide_index=True,
-        )
-
-        st.info(
-            "ID, ZIP Code, dan Personal Loan tidak digunakan "
-            "sebagai fitur pembentuk cluster."
-        )
-
-        st.divider()
-
-        # Tombol menjalankan preprocessing.
-        if st.button(
-            "Terapkan Preprocessing",
-            type="primary",
-            use_container_width=True,
-        ):
-
-            try:
-                processed_features, scaler = preprocess_features(
-                    selected_features_preview,
-                    preprocessing,
-                )
-
-                st.session_state["selected_feature_set"] = feature_set
-                st.session_state["selected_preprocessing"] = preprocessing
-                st.session_state["processed_features"] = processed_features
-                st.session_state["preprocessing_completed"] = True
-
-                # Hasil clustering sebelumnya harus dihapus
-                # karena konfigurasi preprocessing berubah.
-                st.session_state["clustering_model"] = None
-                st.session_state["cluster_labels"] = None
-                st.session_state["clustered_dataset"] = None
-                st.session_state["clustering_metrics"] = None
-                st.session_state["cluster_sizes"] = None
-                st.session_state["clustering_config"] = None
-
-                st.success(
-                    "Preprocessing berhasil diterapkan."
-                )
-
-            except Exception as error:
-                st.error(
-                    f"Terjadi kesalahan preprocessing: {error}"
-                )
-
-        # Menampilkan hasil preprocessing yang tersimpan.
-        if st.session_state["preprocessing_completed"]:
-
-            processed_df = st.session_state["processed_features"]
-
-            st.subheader("Hasil Preprocessing")
-
-            col1, col2, col3 = st.columns(3)
-
-            col1.metric(
-                "Jumlah Baris",
-                f"{processed_df.shape[0]:,}",
-            )
-
-            col2.metric(
-                "Jumlah Fitur",
-                processed_df.shape[1],
-            )
-
-            col3.metric(
-                "Missing Values",
-                int(processed_df.isnull().sum().sum()),
-            )
-
-            st.write("**Pratinjau Data Setelah Preprocessing**")
-
-            st.dataframe(
-                processed_df.head(10),
-                use_container_width=True,
-            )
-
-            st.caption(
-                "Data yang ditampilkan merupakan data yang telah "
-                "melalui transformasi dan scaling sesuai skenario."
-            )
-
-
-
-
-# =====================================================
-# 9. HALAMAN CLUSTERING
-# =====================================================
-
-elif selected_page == "Clustering":
-
-    st.header("K-Means Clustering")
-
-    if df is None:
-        st.warning("Unggah dataset terlebih dahulu.")
-
-    elif not st.session_state["preprocessing_completed"]:
-        st.warning(
-            "Silakan selesaikan tahap Preprocessing terlebih dahulu."
-        )
-
-        st.info(
-            "Pilih Feature Set dan skenario preprocessing, "
-            "kemudian klik Terapkan Preprocessing."
-        )
-
-    else:
-        st.write(
-            "Jalankan algoritma K-Means menggunakan hasil "
-            "preprocessing yang telah dipilih."
-        )
-
-        st.divider()
-
-        # Menampilkan konfigurasi preprocessing aktif.
-        col1, col2 = st.columns(2)
-
-        col1.metric(
-            "Feature Set",
-            st.session_state["selected_feature_set"],
-        )
-
-        col2.metric(
-            "Preprocessing",
-            st.session_state["selected_preprocessing"],
-        )
-
-        st.subheader("Pengaturan K-Means")
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-            n_clusters = st.selectbox(
-                "Jumlah Cluster (K)",
-                options=list(range(2, 11)),
-                index=1,
-                help="Jumlah cluster yang akan dibentuk.",
-            )
-
-        with col2:
-            random_state = st.selectbox(
-                "Random State",
-                options=list(range(10)),
-                index=0,
-                help="Seed untuk menguji konsistensi hasil clustering.",
-            )
-
-        st.info(
-            "Parameter K-Means lainnya mengikuti rancangan penelitian: "
-            "init=k-means++, n_init=20, max_iter=300, tol=0.0001, "
-            "dan algorithm=lloyd."
-        )
-
-        st.divider()
-
-        # Menjalankan clustering.
-        if st.button(
-            "Jalankan K-Means",
-            type="primary",
-            use_container_width=True,
-        ):
-
-            try:
-                X = st.session_state["processed_features"]
-
-                with st.spinner(
-                    "Sedang menjalankan algoritma K-Means..."
-                ):
-
-                    model, labels = run_kmeans(
-                        X,
-                        n_clusters=n_clusters,
-                        random_state=random_state,
-                    )
-
-                    metrics = evaluate_clustering(
-                        X,
-                        labels,
-                        model=model,
-                    )
-
-                    cluster_sizes = get_cluster_sizes(labels)
-
-                    clustered_df = create_clustered_dataset(
-                        df,
-                        labels,
-                    )
-
-                # Simpan seluruh hasil ke Session State.
-                st.session_state["clustering_model"] = model
-                st.session_state["cluster_labels"] = labels
-                st.session_state["clustered_dataset"] = clustered_df
-                st.session_state["clustering_metrics"] = metrics
-                st.session_state["cluster_sizes"] = cluster_sizes
-
-                st.session_state["clustering_config"] = {
-                    "feature_set": st.session_state["selected_feature_set"],
-                    "preprocessing": st.session_state["selected_preprocessing"],
-                    "n_clusters": n_clusters,
-                    "random_state": random_state,
-                }
-
-                st.success(
-                    "Proses K-Means berhasil dijalankan."
-                )
-
-            except Exception as error:
-                st.error(
-                    f"Terjadi kesalahan saat clustering: {error}"
-                )
-
-        # Menampilkan hasil clustering yang tersimpan.
-        if st.session_state["clustering_metrics"] is not None:
-
-            metrics = st.session_state["clustering_metrics"]
-            config = st.session_state["clustering_config"]
-
-            st.subheader("Konfigurasi Clustering")
-
-            st.write(
-                f"Feature Set: **{config['feature_set']}**"
-            )
-            st.write(
-                f"Preprocessing: **{config['preprocessing']}**"
-            )
-            st.write(
-                f"Jumlah Cluster: **{config['n_clusters']}**"
-            )
-            st.write(
-                f"Random State: **{config['random_state']}**"
-            )
-
-            st.subheader("Hasil Evaluasi Clustering")
-
-            col1, col2, col3 = st.columns(3)
-
-            col1.metric(
-                "Inertia",
-                f"{metrics['inertia']:,.4f}",
-            )
-
-            col2.metric(
-                "Silhouette Score",
-                f"{metrics['silhouette_score']:.4f}",
-            )
-
-            col3.metric(
-                "Davies-Bouldin Index",
-                f"{metrics['davies_bouldin_index']:.4f}",
-            )
-
-            st.caption(
-                "Inertia dan Davies-Bouldin Index lebih baik jika "
-                "nilainya lebih rendah. Silhouette Score lebih baik "
-                "jika nilainya lebih tinggi."
-            )
-
-            st.divider()
-
-            st.subheader("Distribusi Anggota Cluster")
-
-            distribution_df = get_cluster_distribution(
-                st.session_state["clustered_dataset"]
-            )
-
-            st.dataframe(
-                distribution_df,
-                use_container_width=True,
-            )
-
-            st.subheader("Pratinjau Hasil Clustering")
-
-            st.dataframe(
-                st.session_state["clustered_dataset"].head(20),
-                use_container_width=True,
-            )
-
-            st.caption(
-                "Kolom Cluster menunjukkan hasil pengelompokan "
-                "setiap nasabah oleh algoritma K-Means."
-            )
-
-
-
-# =========================================================
-# 10. HALAMAN EVALUATION
-# =========================================================
-
-elif selected_page == "Evaluation":
-
-    st.title("Evaluation")
-    st.write(
-        "Halaman ini menampilkan hasil evaluasi seluruh eksperimen "
-        "K-Means berdasarkan Inertia, Silhouette Score, dan "
-        "Davies-Bouldin Index."
-    )
-
-    st.divider()
-
-    # -----------------------------------------------------
-    # Memuat hasil eksperimen
-    # -----------------------------------------------------
-
-    results_path = Path(
-        "results/experiments/experiment_results.csv"
-    )
-
-    if not results_path.exists():
-
-        st.error(
-            "File hasil eksperimen belum ditemukan. "
-            "Pastikan 1.080 eksperimen telah dijalankan."
-        )
-
-    else:
-
+        if not medoid_indices:
+            raise ValueError("Indeks medoid tidak tersedia.")
+        anchors = pca.transform(values[np.asarray(medoid_indices, dtype=int)])
+        anchor_labels = [str(x) for x in sorted(np.unique(labels))]
+        anchor_type = "Medoid"
+    anchor_df = pd.DataFrame(anchors, columns=["PC1", "PC2"])
+    anchor_df["Cluster"] = anchor_labels
+    anchor_df["Jenis"] = anchor_type
+    return full, anchor_df, float(pca.explained_variance_ratio_.sum())
+
+def describe_skewness(value):
+    """Interpretasi ringkas koefisien skewness secara deskriptif."""
+    if not np.isfinite(value):
+        return "Distribusi belum dapat dinilai."
+    if value > 0.5:
+        return "Distribusi menceng ke kanan; sebagian nilai tinggi membentuk ekor distribusi."
+    if value < -0.5:
+        return "Distribusi menceng ke kiri; sebagian nilai rendah membentuk ekor distribusi."
+    return "Distribusi relatif simetris."
+
+
+def make_distribution_figure(series, column_name):
+    """Histogram dan kurva kepadatan untuk satu variabel numerik."""
+    from scipy.stats import gaussian_kde
+
+    values = pd.to_numeric(series, errors="coerce").dropna().to_numpy(dtype=float)
+    if values.size == 0:
+        raise ValueError("Tidak ada nilai numerik yang dapat divisualisasikan.")
+    fig = go.Figure()
+    fig.add_trace(go.Histogram(
+        x=values, nbinsx=30, histnorm="probability density",
+        name="Frekuensi relatif", marker_color="#E87524", opacity=0.62,
+    ))
+    if values.size > 1 and np.nanstd(values) > 0:
+        sample = values if values.size <= 5000 else values[np.linspace(0, values.size - 1, 5000, dtype=int)]
         try:
-
-            results_df = load_experiment_results(results_path)
-
-            # -------------------------------------------------
-            # Ringkasan hasil eksperimen
-            # -------------------------------------------------
-
-            st.subheader("Ringkasan Eksperimen")
-
-            col1, col2, col3, col4 = st.columns(4)
-
-            with col1:
-                st.metric(
-                    "Total Eksperimen",
-                    f"{len(results_df):,}"
-                )
-
-            with col2:
-                st.metric(
-                    "Feature Set",
-                    results_df["feature_set"].nunique()
-                )
-
-            with col3:
-                st.metric(
-                    "Skenario Preprocessing",
-                    results_df["preprocessing"].nunique()
-                )
-
-            with col4:
-                st.metric(
-                    "Rentang K",
-                    f"{results_df['n_clusters'].min()}–"
-                    f"{results_df['n_clusters'].max()}"
-                )
-
-            st.info(
-                "Setiap kombinasi Feature Set, preprocessing, dan "
-                "jumlah cluster diuji menggunakan 10 nilai Random State."
-            )
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Penjelasan metrik evaluasi
-            # -------------------------------------------------
-
-            st.subheader("Metrik Evaluasi")
-
-            metric_col1, metric_col2, metric_col3 = st.columns(3)
-
-            with metric_col1:
-                st.markdown("**Inertia**")
-                st.write(
-                    "Mengukur jumlah kuadrat jarak anggota cluster "
-                    "terhadap pusat cluster. Nilai lebih rendah "
-                    "menunjukkan anggota cluster lebih dekat "
-                    "dengan pusatnya."
-                )
-
-            with metric_col2:
-                st.markdown("**Silhouette Score**")
-                st.write(
-                    "Mengukur tingkat kedekatan data dengan "
-                    "cluster-nya dibandingkan cluster lain. "
-                    "Nilai yang lebih tinggi menunjukkan "
-                    "pemisahan cluster yang lebih baik."
-                )
-
-            with metric_col3:
-                st.markdown("**Davies-Bouldin Index**")
-                st.write(
-                    "Mengukur kemiripan antarcluster berdasarkan "
-                    "jarak dan penyebaran cluster. Nilai lebih "
-                    "rendah menunjukkan hasil yang lebih baik."
-                )
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Filter konfigurasi evaluasi
-            # -------------------------------------------------
-
-            st.subheader("Visualisasi Evaluasi")
-
-            filter_col1, filter_col2 = st.columns(2)
-
-            with filter_col1:
-                selected_fs = st.selectbox(
-                    "Pilih Feature Set",
-                    ["FS1", "FS2", "FS3", "FS4"],
-                    key="evaluation_feature_set"
-                )
-
-            with filter_col2:
-                selected_preprocessing = st.selectbox(
-                    "Pilih Preprocessing",
-                    ["P1", "P2", "P3"],
-                    key="evaluation_preprocessing"
-                )
-
-            st.caption(
-                "Grafik berikut menampilkan rata-rata hasil dari "
-                "10 Random State untuk setiap nilai K."
-            )
-
-            # -------------------------------------------------
-            # Elbow Curve
-            # -------------------------------------------------
-
-            st.subheader("1. Elbow Curve")
-
-            try:
-
-                plot_elbow_curve(
-                    results_df,
-                    selected_fs,
-                    selected_preprocessing,
-                    show=False
-                )
-
-                elbow_path = (
-                    Path("results/figures")
-                    / f"elbow_{selected_fs}_{selected_preprocessing}.png"
-                )
-
-                st.image(
-                    str(elbow_path),
-                    caption=(
-                        f"Elbow Curve - {selected_fs} - "
-                        f"{selected_preprocessing}"
-                    ),
-                    use_container_width=True
-                )
-
-                st.write(
-                    "Grafik Elbow memperlihatkan perubahan Inertia "
-                    "ketika jumlah cluster ditingkatkan dari K=2 "
-                    "hingga K=10. Titik siku dapat digunakan sebagai "
-                    "salah satu pertimbangan pemilihan jumlah cluster."
-                )
-
-            except Exception as e:
-                st.warning(f"Grafik Elbow tidak dapat ditampilkan: {e}")
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Silhouette Score
-            # -------------------------------------------------
-
-            st.subheader("2. Silhouette Score")
-
-            try:
-
-                plot_silhouette_score(
-                    results_df,
-                    selected_fs,
-                    selected_preprocessing,
-                    show=False
-                )
-
-                silhouette_path = (
-                    Path("results/figures")
-                    / f"silhouette_{selected_fs}_{selected_preprocessing}.png"
-                )
-
-                st.image(
-                    str(silhouette_path),
-                    caption=(
-                        f"Silhouette Score - {selected_fs} - "
-                        f"{selected_preprocessing}"
-                    ),
-                    use_container_width=True
-                )
-
-                st.write(
-                    "Grafik ini membandingkan rata-rata Silhouette "
-                    "Score pada setiap nilai K. Nilai yang lebih "
-                    "tinggi menunjukkan kualitas pemisahan cluster "
-                    "yang lebih baik."
-                )
-
-            except Exception as e:
-                st.warning(
-                    f"Grafik Silhouette Score tidak dapat ditampilkan: {e}"
-                )
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Davies-Bouldin Index
-            # -------------------------------------------------
-
-            st.subheader("3. Davies-Bouldin Index")
-
-            try:
-
-                plot_davies_bouldin(
-                    results_df,
-                    selected_fs,
-                    selected_preprocessing,
-                    show=False
-                )
-
-                dbi_path = (
-                    Path("results/figures")
-                    / f"davies_bouldin_{selected_fs}_{selected_preprocessing}.png"
-                )
-
-                st.image(
-                    str(dbi_path),
-                    caption=(
-                        f"Davies-Bouldin Index - {selected_fs} - "
-                        f"{selected_preprocessing}"
-                    ),
-                    use_container_width=True
-                )
-
-                st.write(
-                    "Grafik ini memperlihatkan nilai Davies-Bouldin "
-                    "Index untuk setiap K. Nilai yang lebih rendah "
-                    "menunjukkan cluster yang relatif lebih kompak "
-                    "dan terpisah."
-                )
-
-            except Exception as e:
-                st.warning(
-                    f"Grafik Davies-Bouldin tidak dapat ditampilkan: {e}"
-                )
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Perbandingan Feature Set
-            # -------------------------------------------------
-
-            st.subheader("4. Perbandingan Feature Set")
-
-            selected_k_fs = st.selectbox(
-                "Pilih jumlah cluster untuk perbandingan Feature Set",
-                list(range(2, 11)),
-                index=1,
-                key="comparison_feature_k"
-            )
-
-            try:
-
-                feature_comparison = compare_feature_sets(
-                    results_df,
-                    selected_preprocessing,
-                    selected_k_fs,
-                    show=False
-                )
-
-                st.dataframe(
-                    feature_comparison.round(4),
-                    use_container_width=True,
-                    hide_index=True
-                )
-
-                feature_comparison_path = (
-                    Path("results/figures")
-                    / f"comparison_feature_sets_"
-                      f"{selected_preprocessing}_K{selected_k_fs}.png"
-                )
-
-                st.image(
-                    str(feature_comparison_path),
-                    caption=(
-                        f"Perbandingan Feature Set - "
-                        f"{selected_preprocessing} - K={selected_k_fs}"
-                    ),
-                    use_container_width=True
-                )
-
-            except Exception as e:
-                st.warning(
-                    f"Perbandingan Feature Set tidak dapat ditampilkan: {e}"
-                )
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Perbandingan Preprocessing
-            # -------------------------------------------------
-
-            st.subheader("5. Perbandingan Skenario Preprocessing")
-
-            selected_k_preprocessing = st.selectbox(
-                "Pilih jumlah cluster untuk perbandingan preprocessing",
-                list(range(2, 11)),
-                index=1,
-                key="comparison_preprocessing_k"
-            )
-
-            selected_fs_preprocessing = st.selectbox(
-                "Pilih Feature Set untuk perbandingan preprocessing",
-                ["FS1", "FS2", "FS3", "FS4"],
-                key="comparison_preprocessing_fs"
-            )
-
-            try:
-
-                preprocessing_comparison = compare_preprocessing(
-                    results_df,
-                    selected_fs_preprocessing,
-                    selected_k_preprocessing,
-                    show=False
-                )
-
-                st.dataframe(
-                    preprocessing_comparison.round(4),
-                    use_container_width=True,
-                    hide_index=True
-                )
-
-                preprocessing_comparison_path = (
-                    Path("results/figures")
-                    / f"comparison_preprocessing_"
-                      f"{selected_fs_preprocessing}_K"
-                      f"{selected_k_preprocessing}.png"
-                )
-
-                st.image(
-                    str(preprocessing_comparison_path),
-                    caption=(
-                        f"Perbandingan Preprocessing - "
-                        f"{selected_fs_preprocessing} - "
-                        f"K={selected_k_preprocessing}"
-                    ),
-                    use_container_width=True
-                )
-
-            except Exception as e:
-                st.warning(
-                    f"Perbandingan preprocessing tidak dapat ditampilkan: {e}"
-                )
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Tabel seluruh hasil eksperimen
-            # -------------------------------------------------
-
-            st.subheader("Tabel Hasil Seluruh Eksperimen")
-
-            st.write(
-                "Tabel berikut berisi hasil evaluasi dari seluruh "
-                "konfigurasi eksperimen yang telah dijalankan."
-            )
-
-            st.dataframe(
-                results_df,
-                use_container_width=True,
-                hide_index=True
-            )
-
-            # -------------------------------------------------
-            # Unduh hasil evaluasi
-            # -------------------------------------------------
-
-            csv_data = results_df.to_csv(index=False).encode("utf-8")
-
-            st.download_button(
-                label="Unduh Hasil Evaluasi (CSV)",
-                data=csv_data,
-                file_name="hasil_evaluasi_kmeans.csv",
-                mime="text/csv"
-            )
-
-        except Exception as e:
-
-            st.error(
-                f"Terjadi kesalahan ketika memuat hasil evaluasi: {e}"
-            )
-
-
-# =========================================================
-# 11. HALAMAN CLUSTER PROFILING
-# =========================================================
-
-elif selected_page == "Cluster Profiling":
-
-    st.title("Profil Cluster")
-
-    st.write(
-        "Halaman ini menampilkan karakteristik dan distribusi "
-        "nasabah berdasarkan cluster yang dihasilkan oleh algoritma "
-        "K-Means."
+            kde = gaussian_kde(sample)
+            x_grid = np.linspace(float(np.min(values)), float(np.max(values)), 250)
+            fig.add_trace(go.Scatter(
+                x=x_grid, y=kde(x_grid), mode="lines", name="Kurva kepadatan",
+                line=dict(color="#253B5A", width=2.5),
+            ))
+        except (ValueError, np.linalg.LinAlgError):
+            pass
+    fig.update_layout(
+        title=dict(text=f"Distribusi {column_name}", x=0.02),
+        xaxis_title=column_name, yaxis_title="Kepadatan probabilitas",
+        barmode="overlay", height=390, margin=dict(l=12, r=12, t=55, b=12),
+        legend=dict(orientation="h", y=1.12, x=0),
     )
+    return fig
 
-    st.divider()
 
-    # -----------------------------------------------------
-    # Memeriksa ketersediaan hasil clustering
-    # -----------------------------------------------------
+def find_medoid_indices(labels, distance_matrix, model_result=None):
+    labels = np.asarray(labels)
+    cluster_ids = sorted(np.unique(labels))
+    # Gunakan indeks medoid yang dikembalikan FasterPAM bila tersedia.
+    selected = None
+    if model_result is not None:
+        selected = getattr(model_result, "medoids", None)
+        if selected is None:
+            selected = getattr(model_result, "medoid_indices", None)
+    if selected is not None:
+        selected = np.asarray(selected, dtype=int).reshape(-1)
+        if len(selected) == len(cluster_ids) and np.all((selected >= 0) & (selected < len(labels))):
+            return selected.tolist()
+    # Fallback: medoid aktual untuk setiap partisi, yaitu observasi
+    # dengan total jarak intra-cluster minimum.
+    indices = []
+    for cluster_id in cluster_ids:
+        members = np.flatnonzero(labels == cluster_id)
+        intra = distance_matrix[np.ix_(members, members)]
+        indices.append(int(members[np.argmin(intra.sum(axis=1))]))
+    return indices
 
-    clustered_df = st.session_state.get("clustered_dataset")
-
-    if clustered_df is None:
-
-        st.warning(
-            "Belum ada hasil clustering. Silakan buka halaman "
-            "Preprocessing, terapkan konfigurasi, kemudian jalankan "
-            "K-Means pada halaman Clustering."
-        )
-
-    elif "Cluster" not in clustered_df.columns:
-
-        st.error(
-            "Kolom Cluster tidak ditemukan pada hasil clustering. "
-            "Silakan jalankan ulang proses K-Means."
-        )
-
-    else:
-
-        # -------------------------------------------------
-        # Ringkasan data clustering
-        # -------------------------------------------------
-
-        st.subheader("Ringkasan Cluster")
-
-        total_customers = len(clustered_df)
-        total_clusters = clustered_df["Cluster"].nunique()
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.metric(
-                "Total Nasabah",
-                f"{total_customers:,}"
-            )
-
-        with col2:
-            st.metric(
-                "Jumlah Cluster",
-                total_clusters
-            )
-
-        with col3:
-            st.metric(
-                "Jumlah Fitur Profiling",
-                len([
-                    col for col in clustered_df.select_dtypes(
-                        include="number"
-                    ).columns
-                    if col not in ["ID", "ZIP Code", "Cluster"]
-                ])
-            )
-
-        st.divider()
-
-        # -------------------------------------------------
-        # Distribusi anggota cluster
-        # -------------------------------------------------
-
-        st.subheader("Distribusi Anggota Cluster")
-
-        cluster_distribution = (
-            clustered_df["Cluster"]
-            .value_counts()
-            .sort_index()
-            .reset_index()
-        )
-
-        cluster_distribution.columns = [
-            "Cluster",
-            "Jumlah Nasabah"
-        ]
-
-        cluster_distribution["Persentase (%)"] = (
-            cluster_distribution["Jumlah Nasabah"]
-            / total_customers * 100
-        ).round(2)
-
-        st.dataframe(
-            cluster_distribution,
-            use_container_width=True,
-            hide_index=True
-        )
-
-        st.markdown("**Visualisasi Distribusi Cluster**")
-
-        distribution_chart = cluster_distribution.set_index(
-            "Cluster"
-        )[["Jumlah Nasabah"]]
-
-        st.bar_chart(distribution_chart)
-
-        st.caption(
-            "Grafik menunjukkan jumlah nasabah yang termasuk "
-            "dalam setiap cluster."
-        )
-
-        st.divider()
-
-        # -------------------------------------------------
-        # Menyiapkan fitur untuk profiling
-        # -------------------------------------------------
-
-        excluded_columns = [
-            "ID",
-            "ZIP Code",
-            "Cluster"
-        ]
-
-        profiling_columns = [
-            col
-            for col in clustered_df.select_dtypes(
-                include="number"
-            ).columns
-            if col not in excluded_columns
-        ]
-
-        if not profiling_columns:
-
-            st.warning(
-                "Tidak ditemukan kolom numerik yang dapat digunakan "
-                "untuk analisis profil cluster."
-            )
-
+def interpretation_for_metrics(metrics):
+    sil = metrics.get("silhouette_score")
+    dbi = metrics.get("davies_bouldin_index")
+    notes = []
+    if sil is not None:
+        if sil >= 0.5:
+            notes.append("Silhouette menunjukkan pemisahan cluster relatif kuat.")
+        elif sil >= 0.25:
+            notes.append("Silhouette menunjukkan struktur cluster cukup terlihat, meskipun sebagian kelompok masih berdekatan.")
+        elif sil >= 0:
+            notes.append("Silhouette menunjukkan pemisahan cluster masih lemah.")
         else:
+            notes.append("Silhouette negatif menunjukkan sebagian anggota lebih dekat dengan cluster lain.")
+    if dbi is not None:
+        notes.append("Davies-Bouldin yang lebih rendah menunjukkan cluster cenderung lebih kompak dan terpisah.")
+    return " ".join(notes)
 
-            # -------------------------------------------------
-            # Profil rata-rata
-            # -------------------------------------------------
+# ---------- Sidebar ----------
+with st.sidebar:
+    st.markdown('<div class="eyebrow">Kelompok 4 · Sains Data</div>', unsafe_allow_html=True)
+    st.markdown("### ◈ Customer Segmentation")
+    st.caption("Bank Customer Analysis")
+    st.divider()
+    pages = [
+        "Dashboard", "Data & EDA", "Preprocessing",
+        "Clustering", "Evaluation", "Cluster Profiling", "Export"
+    ]
+    page = st.radio("WORKSPACE", pages, label_visibility="collapsed")
+    st.divider()
+    st.markdown("**Dataset aktif**")
+    uploaded = st.file_uploader(
+        "Unggah dataset nasabah (CSV)", type=["csv"],
+        help="Dataset harus memiliki struktur kolom Bank Personal Loan Modelling."
+    )
+    if uploaded is not None:
+        try:
+            uploaded.seek(0)
+            raw = load_dataset(uploaded)
+            fingerprint = hashlib.sha256(uploaded.getvalue()).hexdigest()
+            if st.session_state.dataset_fingerprint != fingerprint or st.session_state.dataset is None:
+                if set_dataset(raw, uploaded.name, fingerprint):
+                    st.success("Dataset berhasil divalidasi.")
+                else:
+                    st.error("Dataset tidak lolos validasi. Periksa pesan di halaman Data & EDA.")
+        except Exception as exc:
+            st.error(f"Gagal membaca CSV: {exc}")
+    if st.session_state.dataset is None:
+        if st.button("Gunakan dataset bawaan", use_container_width=True, type="primary"):
+            try:
+                raw = load_dataset(DATA_PATH)
+                if set_dataset(raw, DATA_PATH.name, "builtin:" + DATA_PATH.name):
+                    st.rerun()
+            except Exception as exc:
+                st.error(f"Dataset bawaan tidak dapat dimuat: {exc}")
+    else:
+        st.success("Dataset siap dianalisis")
+        st.caption(st.session_state.dataset_name or "Dataset")
+        st.caption(f"{len(st.session_state.dataset):,} baris · {len(st.session_state.dataset.columns)} kolom")
+        if st.button("Reset analisis", use_container_width=True):
+            clear_downstream()
+            st.rerun()
+    st.divider()
+    st.caption("Alur: Data → Preprocessing → Clustering → Evaluation → Profiling → Export")
 
-            st.subheader("Profil Rata-rata Setiap Cluster")
+df = st.session_state.dataset
+validation = st.session_state.validation
 
-            mean_profile = (
-                clustered_df
-                .groupby("Cluster")[profiling_columns]
-                .mean()
-                .round(3)
-            )
+# ---------- Dashboard ----------
+if page == "Dashboard":
+    page_header("OVERVIEW", "Dashboard", "Ringkasan kondisi dataset dan progres analisis segmentasi nasabah.")
+    st.markdown("""
+    <div class="hero">
+      <div class="eyebrow" style="color:#FFB27D">CUSTOMER ANALYTICS WORKSPACE</div>
+      <h2>Ubah data nasabah menjadi insight yang terukur.</h2>
+      <p>Eksplorasi karakteristik, uji konfigurasi K-Means, dan pahami profil setiap segmen.</p>
+    </div>""", unsafe_allow_html=True)
+    if df is None:
+        show_empty_state("Belum ada dataset yang dimuat.")
+        st.markdown("#### Alur kerja analisis")
+        cols = st.columns(4)
+        cards = [
+            ("01 · Data & EDA", "Periksa struktur, kualitas, dan distribusi data."),
+            ("02 · Preprocessing", "Tentukan Feature Set dan skenario scaling."),
+            ("03 · Clustering", "Pilih K-Means atau K-Medoids dan tentukan nilai K."),
+            ("04 · Insight & Export", "Evaluasi, profilkan cluster, lalu unduh hasil.")
+        ]
+        for c, (t, d) in zip(cols, cards):
+            with c:
+                st.markdown(f'<div class="info-card"><h4>{t}</h4><p>{d}</p></div>', unsafe_allow_html=True)
+    else:
+        metric_cards([
+            ("Total nasabah", f"{len(df):,}", None),
+            ("Variabel", str(len(df.columns)), None),
+            ("Missing values", f"{int(df.isna().sum().sum()):,}", None),
+            ("Model terakhir", st.session_state.clustering_model_name or "Belum dijalankan", "Algoritma pada hasil clustering interaktif terakhir")
+        ])
+        st.write("")
+        left, right = st.columns([1.35, 1])
+        with left:
+            with st.container(border=True):
+                section_title("Distribusi usia", "Sebaran umur nasabah pada dataset aktif.")
+                if "Age" in df:
+                    fig = px.histogram(df, x="Age", nbins=24, color_discrete_sequence=["#E87524"])
+                    fig.update_layout(title="Distribusi usia nasabah", height=285, margin=dict(l=10,r=10,t=45,b=10), xaxis_title="Usia (tahun)", yaxis_title="Jumlah nasabah")
+                    st.plotly_chart(fig, use_container_width=True)
+        with right:
+            with st.container(border=True):
+                section_title("Kepemilikan produk", "Proporsi nasabah yang memiliki produk bank.")
+                product_cols = [c for c in ["Securities Account","CD Account","Online","CreditCard","Personal Loan"] if c in df]
+                if product_cols:
+                    vals = [float(df[c].mean() * 100) for c in product_cols]
+                    fig = px.bar(x=product_cols, y=vals, color=product_cols, text=[f"{v:.1f}%" for v in vals],
+                        color_discrete_sequence=["#E87524","#F4A261","#253B5A","#7890A8","#C9D4E2"])
+                    fig.update_layout(title="Proporsi kepemilikan produk bank",showlegend=False,height=285,margin=dict(l=5,r=5,t=45,b=5),xaxis_title="Produk",yaxis_title="Proporsi nasabah (%)")
+                    st.plotly_chart(fig,use_container_width=True)
+                    st.caption("Persentase menunjukkan proporsi nasabah yang memiliki masing-masing produk; satu nasabah dapat memiliki lebih dari satu produk.")
+        with st.container(border=True):
+            section_title("Pratinjau dataset", "Sepuluh baris pertama dari data yang telah lolos validasi.")
+            st.dataframe(df.head(10), use_container_width=True, hide_index=True)
+        st.markdown("#### Status tahapan analisis")
+        stages = [
+            ("Dataset", "Selesai", True),
+            ("Preprocessing", "Selesai" if st.session_state.preprocessing_completed else "Menunggu", st.session_state.preprocessing_completed),
+            (st.session_state.clustering_model_name or "Clustering", "Selesai" if st.session_state.clustering_metrics is not None else "Menunggu", st.session_state.clustering_metrics is not None),
+            ("Evaluasi eksperimen", "Tersedia" if RESULTS_PATH.exists() else "Belum tersedia", RESULTS_PATH.exists()),
+            ("Cluster profiling", "Siap" if st.session_state.clustered_dataset is not None else "Menunggu", st.session_state.clustered_dataset is not None),
+            ("Ekspor", "Siap" if st.session_state.clustered_dataset is not None else "Menunggu", st.session_state.clustered_dataset is not None),
+        ]
+        cols = st.columns(3)
+        for i,(name,status,done) in enumerate(stages):
+            with cols[i%3]:
+                st.markdown(f'<div class="info-card"><span class="step-pill">{"✓" if done else "○"} {status}</span><h4 style="margin-top:10px">{name}</h4></div>',unsafe_allow_html=True)
+        show_validation(validation)
 
-            st.write(
-                "Tabel berikut memperlihatkan nilai rata-rata "
-                "karakteristik nasabah pada setiap cluster."
-            )
-
-            st.dataframe(
-                mean_profile,
-                use_container_width=True
-            )
-
-            st.markdown("**Visualisasi Profil Rata-rata**")
-
-            st.bar_chart(mean_profile)
-
-            st.caption(
-                "Nilai rata-rata membantu melihat karakteristik "
-                "umum nasabah dalam setiap cluster. Perbedaan nilai "
-                "antarcluster dapat digunakan untuk memahami "
-                "karakteristik kelompok."
-            )
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Profil median
-            # -------------------------------------------------
-
-            st.subheader("Profil Median Setiap Cluster")
-
-            median_profile = (
-                clustered_df
-                .groupby("Cluster")[profiling_columns]
-                .median()
-                .round(3)
-            )
-
-            st.write(
-                "Median digunakan sebagai ukuran pemusatan tambahan "
-                "untuk melihat karakteristik tengah setiap cluster. "
-                "Ukuran ini dapat membantu ketika terdapat nilai "
-                "ekstrem pada data."
-            )
-
-            st.dataframe(
-                median_profile,
-                use_container_width=True
-            )
-
-            st.divider()
-
-            # -------------------------------------------------
-            # Detail karakteristik cluster
-            # -------------------------------------------------
-
-            st.subheader("Detail Karakteristik Cluster")
-
-            selected_cluster = st.selectbox(
-                "Pilih Cluster",
-                sorted(clustered_df["Cluster"].unique()),
-                key="profiling_selected_cluster"
-            )
-
-            selected_data = clustered_df[
-                clustered_df["Cluster"] == selected_cluster
-            ]
-
-            selected_mean = (
-                selected_data[profiling_columns]
-                .mean()
-                .round(3)
-            )
-
-            selected_median = (
-                selected_data[profiling_columns]
-                .median()
-                .round(3)
-            )
-
-            detail_profile = pd.DataFrame({
-                "Fitur": profiling_columns,
-                "Rata-rata": [
-                    selected_mean[col]
-                    for col in profiling_columns
-                ],
-                "Median": [
-                    selected_median[col]
-                    for col in profiling_columns
-                ]
+# ---------- Data & EDA ----------
+elif page == "Data & EDA":
+    page_header("01 · DATA UNDERSTANDING", "Data & Exploratory Data Analysis", "Kenali struktur, kelengkapan, dan pola awal sebelum membentuk cluster.")
+    if df is None:
+        show_empty_state("Dataset perlu dimuat sebelum eksplorasi.")
+    else:
+        metric_cards([
+            ("Jumlah baris", f"{len(df):,}", None),
+            ("Jumlah kolom", str(df.shape[1]), None),
+            ("Missing values", f"{int(df.isna().sum().sum()):,}", None),
+            ("Duplikasi baris", f"{int(df.duplicated().sum()):,}", None)
+        ])
+        tabs = st.tabs(["Ringkasan", "Distribusi", "Korelasi", "Audit domain & outlier", "Data mentah"])
+        with tabs[0]:
+            section_title("Struktur variabel", "Tipe data, kelengkapan, dan jumlah nilai unik setiap kolom.")
+            structure = pd.DataFrame({
+                "Nama kolom": df.columns,
+                "Tipe data": df.dtypes.astype(str).values,
+                "Missing": df.isna().sum().values,
+                "Nilai unik": df.nunique(dropna=False).values
             })
+            st.dataframe(structure,use_container_width=True,hide_index=True)
+            st.caption("Missing menunjukkan jumlah nilai kosong; Nilai unik menghitung banyaknya nilai berbeda pada kolom.")
+            section_title("Statistik deskriptif", "Ringkasan numerik dan kategori dari dataset aktif.")
+            st.dataframe(df.describe(include="all").T,use_container_width=True)
+            st.caption("Untuk kolom numerik, tabel memuat rata-rata, simpangan baku, minimum, kuartil, median, dan maksimum.")
+            show_validation(validation)
+        with tabs[1]:
+            numeric = [c for c in df.select_dtypes(include=np.number).columns if c not in ["ID", "ZIP Code"]]
+            if numeric:
+                selected = st.selectbox("Variabel numerik", numeric, key="eda_distribution_feature")
+                values = pd.to_numeric(df[selected], errors="coerce").dropna()
+                skew_value = float(values.skew()) if len(values) > 2 else float("nan")
+                q1, q3 = values.quantile([0.25, 0.75])
+                iqr = q3 - q1
+                outlier_count = int(((values < q1 - 1.5 * iqr) | (values > q3 + 1.5 * iqr)).sum()) if iqr > 0 else 0
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Skewness", f"{skew_value:.3f}" if np.isfinite(skew_value) else "—")
+                m2.metric("Median", f"{values.median():,.2f}")
+                m3.metric("Kandidat outlier (IQR)", f"{outlier_count:,}", help="Jumlah nilai di luar batas 1,5 × IQR; bukan berarti otomatis harus dihapus.")
+                st.caption(describe_skewness(skew_value))
+                fig = make_distribution_figure(values, selected)
+                st.plotly_chart(fig, use_container_width=True)
+                st.markdown(f"#### Box plot {selected}")
+                box = go.Figure(go.Box(y=values, name=selected, boxpoints="outliers", marker_color="#E87524", line_color="#253B5A"))
+                box.update_layout(title=f"Sebaran dan nilai ekstrem {selected}", yaxis_title=selected, height=300, margin=dict(l=12, r=12, t=50, b=12), showlegend=False)
+                st.plotly_chart(box, use_container_width=True)
+            if "Education" in df:
+                counts = df["Education"].value_counts().sort_index().rename_axis("Education").reset_index(name="Jumlah nasabah")
+                st.markdown("#### Jumlah nasabah menurut tingkat pendidikan")
+                fig_education = px.bar(counts, x="Education", y="Jumlah nasabah", text="Jumlah nasabah", color_discrete_sequence=["#253B5A"])
+                fig_education.update_layout(title="Distribusi tingkat pendidikan nasabah", xaxis_title="Tingkat pendidikan", yaxis_title="Jumlah nasabah", height=300, margin=dict(l=12, r=12, t=50, b=12))
+                st.plotly_chart(fig_education, use_container_width=True)
+            if not numeric:
+                st.info("Tidak ada variabel numerik untuk ditampilkan.")
+        with tabs[2]:
+            corr_cols = [c for c in df.select_dtypes(include=np.number).columns if c not in ["ID", "ZIP Code"]]
+            corr = df[corr_cols].corr()
+            st.markdown("#### Matriks korelasi Pearson")
+            fig = px.imshow(corr, text_auto=".2f", color_continuous_scale="RdBu_r", zmin=-1, zmax=1, aspect="auto")
+            fig.update_layout(title="Korelasi antarvariabel numerik", height=570, margin=dict(l=10, r=10, t=55, b=10), coloraxis_colorbar_title="Korelasi")
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption("Nilai mendekati 1 menunjukkan hubungan linear positif, mendekati −1 negatif, dan mendekati 0 hubungan linear yang lemah.")
+        with tabs[3]:
+            st.markdown("#### Pemeriksaan nilai domain")
+            st.caption("Audit ini menandai nilai yang perlu ditinjau. Tidak ada baris atau outlier yang dihapus otomatis.")
+            domain_rows = []
+            for col in ["Income", "CCAvg", "Mortgage"]:
+                if col in df.columns:
+                    values = pd.to_numeric(df[col], errors="coerce")
+                    domain_rows.append({"Variabel": col, "Nilai negatif": int((values < 0).sum()), "Nilai nol": int((values == 0).sum()), "Nilai positif": int((values > 0).sum()), "Missing/non-numerik": int(values.isna().sum())})
+            if domain_rows:
+                st.dataframe(pd.DataFrame(domain_rows), use_container_width=True, hide_index=True)
+                st.caption("Income, CCAvg, dan Mortgage merupakan fitur finansial. Nilai negatif tidak sesuai domain dan ditolak pada preprocessing. Nilai nol tetap dipertahankan sebagai kondisi yang mungkin valid.")
+            if "Experience" in df.columns:
+                exp = pd.to_numeric(df["Experience"], errors="coerce")
+                st.metric("Experience negatif", f"{int((exp < 0).sum()):,}")
+                st.caption("Experience tidak digunakan pada FS1–FS4. Nilai negatif ditampilkan sebagai temuan kualitas data, bukan otomatis diubah.")
+            if "ZIP Code" in df.columns:
+                zip_values = pd.to_numeric(df["ZIP Code"], errors="coerce")
+                st.markdown("#### Audit ZIP Code")
+                z1, z2, z3 = st.columns(3)
+                z1.metric("ZIP unik", f"{zip_values.nunique():,}")
+                z2.metric("ZIP kosong/tidak numerik", f"{int(zip_values.isna().sum()):,}")
+                z3.metric("ZIP di luar rentang", f"{int((zip_values.notna() & ((zip_values < 0) | (zip_values > 99999))).sum()):,}")
+                st.caption("ZIP Code diperlakukan sebagai atribut geografis/identifikasi dan tidak dimasukkan ke feature set clustering.")
+            st.markdown("#### Ringkasan kandidat outlier dengan metode IQR")
+            outlier_rows = []
+            for col in df.select_dtypes(include=np.number).columns:
+                if col in ["ID", "ZIP Code"]:
+                    continue
+                vals = pd.to_numeric(df[col], errors="coerce").dropna()
+                if vals.empty:
+                    continue
+                q1, median, q3 = vals.quantile([.25, .5, .75])
+                iqr = q3 - q1
+                lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+                count = int(((vals < lower) | (vals > upper)).sum()) if iqr > 0 else 0
+                outlier_rows.append({"Variabel": col, "Q1": q1, "Median": median, "Q3": q3, "Batas bawah": lower, "Batas atas": upper, "Kandidat outlier": count, "Persentase (%)": count / len(vals) * 100})
+            if outlier_rows:
+                st.dataframe(pd.DataFrame(outlier_rows).round(3), use_container_width=True, hide_index=True)
+                st.download_button("Unduh audit IQR (CSV)", data=dataframe_to_csv_bytes(pd.DataFrame(outlier_rows)), file_name="audit_outlier_iqr.csv", mime="text/csv")
+            st.info("Kandidat outlier berdasarkan batas 1,5 × IQR bukan bukti kesalahan data. Pertimbangkan konteks bisnis dan distribusi sebelum menentukan perlakuan. Proyek ini tidak melakukan penghapusan outlier otomatis.")
+        with tabs[4]:
+            st.markdown("#### Seluruh baris dataset")
+            st.dataframe(df,use_container_width=True,height=520,hide_index=True)
+            st.download_button("Unduh dataset aktif (CSV)",data=dataframe_to_csv_bytes(df),file_name="dataset_aktif.csv",mime="text/csv")
 
-            st.write(
-                f"Karakteristik deskriptif nasabah pada Cluster "
-                f"{selected_cluster}."
-            )
-
-            st.dataframe(
-                detail_profile,
-                use_container_width=True,
-                hide_index=True
-            )
-
+# ---------- Preprocessing / feature selection ----------
+elif page == "Preprocessing":
+    page_header("02 · FEATURE ENGINEERING", "Preprocessing & Feature Selection", "Pilih variabel dan metode transformasi untuk analisis cluster.")
+    if df is None:
+        show_empty_state("Muat dataset terlebih dahulu.")
+    else:
+        fs_col, p_col = st.columns([1,1])
+        with fs_col:
+            fs = st.selectbox("Feature Set",["FS1","FS2","FS3","FS4"],index=["FS1","FS2","FS3","FS4"].index(st.session_state.selected_feature_set))
+        with p_col:
+            scenarios=get_preprocessing_scenarios()
+            p = st.selectbox("Skenario preprocessing",list(scenarios),index=list(scenarios).index(st.session_state.selected_preprocessing))
+        info=get_feature_set_information(fs)
+        scenario=scenarios[p]
+        features=select_features(df,fs)
+        st.markdown("#### Konfigurasi terpilih")
+        c1,c2,c3=st.columns(3)
+        c1.metric("Feature Set",fs)
+        c2.metric("Jumlah fitur",str(len(info["features"])))
+        c3.metric("Metode scaling",scenario["scaler"])
+        with st.container(border=True):
+            st.markdown(f"**{info['name']}**")
+            st.caption("Variabel yang menjadi masukan clustering:")
+            chips=" ".join([f'<span class="step-pill">{x}</span>' for x in features.columns])
+            st.markdown(chips,unsafe_allow_html=True)
+            st.markdown(f"**Transformasi:** {scenario['transformation']}  ·  **Scaler:** {scenario['scaler']}")
+        with st.expander("Keterangan fitur dan transformasi", expanded=False):
+            a,b=st.columns(2)
+            with a:
+                st.markdown("**Feature Selection**")
+                st.write("Kelompok fitur menentukan variabel yang digunakan untuk membentuk cluster.")
+                st.write("ID, ZIP Code, dan Personal Loan tidak disertakan dalam pembentukan cluster.")
+            with b:
+                st.markdown("**Preprocessing**")
+                descriptions={
+                    "P1":"StandardScaler menstandarkan fitur numerik menggunakan rata-rata dan simpangan baku.",
+                    "P2":"RobustScaler melakukan scaling dengan statistik median dan rentang antarkuartil sehingga lebih tahan terhadap nilai ekstrem.",
+                    "P3":"Log1p diterapkan pada Income, CCAvg, dan Mortgage sebelum StandardScaler."
+                }
+                st.write(descriptions[p])
+        with st.expander("Daftar fitur dalam konfigurasi"):
+            st.dataframe(pd.DataFrame({"Fitur":features.columns}),use_container_width=True,hide_index=True)
+        
+        if st.button("Terapkan konfigurasi preprocessing",type="primary",use_container_width=True):
+            try:
+                processed,scaler=preprocess_features(features,p)
+                st.session_state.selected_feature_set=fs
+                st.session_state.selected_preprocessing=p
+                st.session_state.processed_features=processed
+                st.session_state.preprocessing_completed=True
+                # Hasil model lama tidak valid setelah konfigurasi berubah.
+                for key in ["clustering_model","cluster_labels","clustered_dataset","clustering_metrics","cluster_sizes","clustering_config","clustering_model_name"]:
+                    st.session_state[key]=None
+                st.success("Preprocessing berhasil diterapkan.")
+            except Exception as exc:
+                st.error(f"Preprocessing gagal: {exc}")
+        if st.session_state.preprocessing_completed and st.session_state.processed_features is not None:
             st.divider()
+            section_title("Hasil preprocessing")
+            processed=st.session_state.processed_features
+            metric_cards([("Baris",f"{processed.shape[0]:,}",None),("Fitur",str(processed.shape[1]),None),("Missing values",str(int(processed.isna().sum().sum())),None)])
+            st.markdown("#### Pratinjau data setelah transformasi")
+            st.dataframe(processed.head(12),use_container_width=True,hide_index=True)
+            st.download_button("Unduh hasil preprocessing (CSV)",data=dataframe_to_csv_bytes(processed),file_name="hasil_preprocessing.csv",mime="text/csv")
 
-            # -------------------------------------------------
-            # Ringkasan karakteristik
-            # -------------------------------------------------
+# ---------- Clustering ----------
+elif page == "Clustering":
+    page_header("03 · MODELING", "Clustering", "Pilih algoritma K-Means atau K-Medoids, lalu tentukan konfigurasi segmentasi nasabah.")
+    if df is None:
+        show_empty_state("Muat dataset terlebih dahulu.")
+    elif not st.session_state.preprocessing_completed:
+        show_empty_state("Tahap preprocessing belum selesai.", "Buka halaman Preprocessing, pilih Feature Set dan skenario, lalu terapkan konfigurasi.")
+    else:
+        cfg1, cfg2 = st.columns(2)
+        cfg1.metric("Feature Set", st.session_state.selected_feature_set)
+        cfg2.metric("Preprocessing", st.session_state.selected_preprocessing)
 
-            st.subheader("Ringkasan Karakteristik Cluster")
-
-            st.write(
-                "Ringkasan berikut menampilkan beberapa karakteristik "
-                "berdasarkan nilai rata-rata masing-masing cluster."
+        with st.container(border=True):
+            section_title("Parameter model")
+            if "clustering_model_choice" not in st.session_state:
+                st.session_state["clustering_model_choice"] = st.session_state["active_model_choice"]
+            if "clustering_k" not in st.session_state:
+                st.session_state["clustering_k"] = st.session_state["active_k_choice"]
+            if "clustering_seed" not in st.session_state:
+                st.session_state["clustering_seed"] = st.session_state["active_seed_choice"]
+            model_choice = st.selectbox(
+                "Pilih algoritma clustering", ["K-Means", "K-Medoids"],
+                key="clustering_model_choice", on_change=persist_model_choice,
+                help="K-Means menggunakan centroid, sedangkan K-Medoids menggunakan medoid berupa observasi aktual.",
             )
+            c1, c2 = st.columns(2)
+            k = c1.selectbox("Jumlah cluster (K)", list(range(2, 11)),
+                key="clustering_k", on_change=persist_k_choice)
+            seed = c2.selectbox("Random state", list(range(10)),
+                key="clustering_seed", on_change=persist_seed_choice)
+            run = st.button(f"Jalankan {model_choice}", type="primary", use_container_width=True)
 
-            for cluster_id in sorted(
-                clustered_df["Cluster"].unique()
-            ):
+        current_config = st.session_state.clustering_config
+        if current_config and current_config.get("model") != model_choice:
+            st.caption("Jalankan algoritma yang dipilih untuk memperbarui hasil clustering.")
 
-                cluster_data = clustered_df[
-                    clustered_df["Cluster"] == cluster_id
-                ]
-
-                cluster_count = len(cluster_data)
-
-                cluster_percentage = (
-                    cluster_count / total_customers * 100
-                )
-
-                st.markdown(
-                    f"**Cluster {cluster_id}**"
-                )
-
-                st.write(
-                    f"Jumlah nasabah: {cluster_count:,} "
-                    f"({cluster_percentage:.2f}%)."
-                )
-
-                summary_features = [
-                    col for col in [
-                        "Age",
-                        "Income",
-                        "CCAvg",
-                        "Mortgage",
-                        "Family",
-                        "CD Account",
-                        "Personal Loan"
-                    ]
-                    if col in cluster_data.columns
-                ]
-
-                if summary_features:
-
-                    summary_values = (
-                        cluster_data[summary_features]
-                        .mean()
-                        .round(2)
+        if run:
+            try:
+                with st.spinner(f"Menjalankan {model_choice} dan menghitung metrik evaluasi..."):
+                    X = st.session_state.processed_features
+                    if model_choice == "K-Means":
+                        model, labels = run_kmeans(X, n_clusters=int(k), random_state=int(seed))
+                        metrics = evaluate_clustering(X, labels, model=model)
+                    else:
+                        model, labels, distances = run_kmedoids(X, n_clusters=int(k), random_state=int(seed))
+                        medoid_indices = find_medoid_indices(labels, distances, model_result=model)
+                        metrics = {
+                            "inertia": None,
+                            "silhouette_score": float(silhouette_score(distances, labels, metric="precomputed")),
+                            "davies_bouldin_index": float(davies_bouldin_score(np.asarray(X, dtype=float), labels)),
+                            "n_clusters": int(len(np.unique(labels))),
+                            "n_samples": int(len(labels)),
+                        }
+                    if model_choice == "K-Means":
+                        medoid_indices = None
+                    sizes = get_cluster_sizes(labels)
+                    clustered = create_clustered_dataset(df, labels)
+                    projection, anchors, explained = get_projection_data(
+                        X, labels, model_choice, model, medoid_indices
                     )
 
-                    summary_text = " | ".join(
-                        [
-                            f"{feature}: {value}"
-                            for feature, value
-                            in summary_values.items()
-                        ]
-                    )
+                st.session_state.clustering_model = model
+                st.session_state.clustering_model_name = model_choice
+                st.session_state.cluster_labels = labels
+                st.session_state.clustered_dataset = clustered
+                st.session_state.clustering_metrics = metrics
+                st.session_state.cluster_sizes = sizes
+                st.session_state.cluster_anchor_indices = medoid_indices
+                st.session_state.cluster_projection = {
+                    "points": projection, "anchors": anchors,
+                    "explained_variance": explained,
+                }
+                st.session_state.active_model_choice = model_choice
+                st.session_state.active_k_choice = int(k)
+                st.session_state.active_seed_choice = int(seed)
+                st.session_state.clustering_config = {
+                    "model": model_choice,
+                    "feature_set": st.session_state.selected_feature_set,
+                    "preprocessing": st.session_state.selected_preprocessing,
+                    "n_clusters": int(k),
+                    "random_state": int(seed),
+                }
+                st.success(f"{model_choice} selesai dijalankan.")
+            except Exception as exc:
+                st.error(f"{model_choice} gagal dijalankan: {exc}")
 
-                    st.caption(summary_text)
-
-                st.divider()
-
-            # -------------------------------------------------
-            # Catatan metodologi
-            # -------------------------------------------------
-
-            st.info(
-                "Catatan: Profil cluster merupakan analisis deskriptif "
-                "terhadap data nasabah setelah pengelompokan. Kolom "
-                "ID dan ZIP Code tidak digunakan dalam perhitungan "
-                "profil numerik. Variabel seperti Experience, "
-                "Education, dan Personal Loan hanya digunakan untuk "
-                "membantu interpretasi karakteristik nasabah, bukan "
-                "sebagai fitur pembentuk cluster pada konfigurasi "
-                "FS1–FS4."
-            )
-
-
-# =====================================================
-# 12. HALAMAN EXPORT
-# =====================================================
-
-
-elif selected_page == "Export":
-    st.header("Ekspor Hasil")
-
-    st.write(
-        "Unduh dataset hasil clustering dan laporan lengkap "
-        "hasil analisis dalam format CSV maupun Excel."
-    )
-
-    st.divider()
-
-    # Mengambil hasil clustering dari session state.
-    clustered_df = st.session_state.get("clustered_dataset")
-
-    # Mengambil konfigurasi clustering.
-    configuration = st.session_state.get("clustering_config")
-
-    # Lokasi file hasil eksperimen.
-    experiment_path = Path(
-        "results/experiments/experiment_results.csv"
-    )
-
-    # Memeriksa apakah hasil clustering tersedia.
-    if clustered_df is None or clustered_df.empty:
-        st.warning(
-            "Belum ada hasil clustering yang dapat diekspor. "
-            "Silakan lakukan proses clustering terlebih dahulu."
+        config = st.session_state.clustering_config
+        result_matches_choice = bool(
+            config
+            and config.get("model") == model_choice
+            and config.get("n_clusters") == int(k)
+            and config.get("random_state") == int(seed)
+            and config.get("feature_set") == st.session_state.selected_feature_set
+            and config.get("preprocessing") == st.session_state.selected_preprocessing
         )
+        if config and not result_matches_choice:
+            st.caption("Hasil belum sesuai dengan konfigurasi terpilih. Jalankan clustering kembali.")
+        if st.session_state.clustering_metrics is not None and result_matches_choice:
+            metrics = st.session_state.clustering_metrics
+            st.divider()
+            section_title(f"Hasil {model_choice}")
+            metric_items = []
+            if model_choice == "K-Means":
+                metric_items.append(("Inertia", f"{metrics['inertia']:,.3f}", "Jumlah kuadrat jarak ke centroid; digunakan untuk K-Means."))
+            metric_items.extend([
+                ("Silhouette Score", f"{metrics['silhouette_score']:.4f}", "Lebih tinggi umumnya menunjukkan cluster lebih kompak dan terpisah."),
+                ("Davies-Bouldin Index", f"{metrics['davies_bouldin_index']:.4f}", "Lebih rendah umumnya lebih baik."),
+            ])
+            metric_cards(metric_items)
+            st.caption(interpretation_for_metrics(metrics))
+            st.caption(f"Konfigurasi: {config['model']} · {config['feature_set']} · {config['preprocessing']} · K={config['n_clusters']} · seed={config['random_state']}")
+            dist = get_cluster_distribution(st.session_state.clustered_dataset).reset_index()
+            dist.columns = ["Cluster", "Jumlah Nasabah", "Persentase (%)"]
+            a, b = st.columns([1, 1])
+            with a:
+                st.markdown("#### Jumlah dan proporsi anggota cluster")
+                st.dataframe(dist, use_container_width=True, hide_index=True)
+            with b:
+                st.markdown("#### Komposisi cluster")
+                fig = px.pie(dist, names="Cluster", values="Jumlah Nasabah", hole=.55, color_discrete_sequence=["#E87524", "#253B5A", "#F4A261", "#7890A8", "#C9D4E2"])
+                fig.update_layout(title="Proporsi nasabah pada setiap cluster", height=300, margin=dict(l=5, r=5, t=45, b=5))
+                st.plotly_chart(fig, use_container_width=True)
+            projection_data = st.session_state.get("cluster_projection")
+            if projection_data:
+                st.markdown("#### Proyeksi dua dimensi hasil clustering")
+                st.caption(
+                    f"Dua komponen PCA menjelaskan {projection_data['explained_variance']*100:.1f}% variasi data. "
+                    "Lingkaran menunjukkan sampel nasabah, sedangkan tanda X menunjukkan centroid atau medoid. "
+                    "Maksimal 2.500 sampel ditampilkan agar grafik tetap responsif."
+                )
+                points = projection_data["points"]
+                anchors = projection_data["anchors"]
+                fig = px.scatter(points, x="PC1", y="PC2", color="Cluster", opacity=0.58,
+                    color_discrete_sequence=["#E87524","#253B5A","#F4A261","#7890A8","#C9D4E2"])
+                fig.update_traces(marker=dict(size=5, symbol="circle"))
+                fig.add_trace(go.Scatter(
+                    x=anchors["PC1"], y=anchors["PC2"], mode="markers+text",
+                    text=anchors["Cluster"], textposition="top center",
+                    name="Centroid" if model_choice == "K-Means" else "Medoid",
+                    marker=dict(symbol="x", size=17, color="#111827", line=dict(width=2))
+                ))
+                fig.update_layout(height=450, margin=dict(l=10,r=10,t=15,b=10),
+                    xaxis_title="Komponen Utama 1 (PC1)", yaxis_title="Komponen Utama 2 (PC2)")
+                st.plotly_chart(fig, use_container_width=True)
+            st.markdown("#### Pratinjau dataset dengan label cluster")
+            st.caption("Kolom Cluster menunjukkan kelompok yang diberikan oleh algoritma pada setiap nasabah.")
+            st.dataframe(st.session_state.clustered_dataset.head(20), use_container_width=True, hide_index=True)
 
-    elif "Cluster" not in clustered_df.columns:
-        st.error(
-            "Dataset hasil clustering belum memiliki kolom Cluster."
-        )
-
-    elif not experiment_path.exists():
-        st.warning(
-            "File hasil eksperimen belum ditemukan. "
-            "Pastikan proses eksperimen telah dijalankan."
-        )
-
+# ---------- Evaluation ----------
+elif page == "Evaluation":
+    page_header("04 · MODEL EVALUATION", "Evaluation", "Bandingkan kualitas cluster berdasarkan metrik evaluasi dan konfigurasi eksperimen.")
+    if not RESULTS_PATH.exists():
+        show_empty_state("File experiment_results.csv tidak ditemukan.","Pastikan eksperimen utama telah dijalankan dan hasil CSV tersedia di results/experiments/.")
     else:
         try:
-            # Membaca hasil eksperimen.
-            experiment_results_df = pd.read_csv(experiment_path)
-
-            if experiment_results_df.empty:
-                st.warning(
-                    "File hasil eksperimen ditemukan, tetapi tidak berisi data."
-                )
-
+            results=load_experiment_results(RESULTS_PATH)
+            section_title("Hasil eksperimen K-Means", f"{len(results):,} percobaan")
+            metric_cards([("Total eksperimen",f"{len(results):,}",None),("Feature Set",str(results.feature_set.nunique()),None),("Preprocessing",str(results.preprocessing.nunique()),None),("Rentang K",f"{results.n_clusters.min()}–{results.n_clusters.max()}",None)])
+            with st.expander("Panduan membaca metrik",expanded=False):
+                a,b,c=st.columns(3)
+                a.markdown("**Inertia**"); a.write("Jumlah kuadrat jarak data ke centroid. Digunakan untuk membaca penurunan inertia pada Elbow.")
+                b.markdown("**Silhouette**"); b.write("Menilai kekompakan dan pemisahan cluster. Nilai lebih tinggi lebih baik.")
+                c.markdown("**Davies-Bouldin**"); c.write("Menilai kemiripan antarcluster. Nilai lebih rendah lebih baik.")
+            fs=st.selectbox("Feature Set",["FS1","FS2","FS3","FS4"],key="eval_fs")
+            prep=st.selectbox("Preprocessing",["P1","P2","P3"],key="eval_p")
+            filtered=results[(results.feature_set==fs)&(results.preprocessing==prep)]
+            if filtered.empty:
+                st.warning("Tidak ada hasil untuk kombinasi ini.")
             else:
-                st.success(
-                    "Hasil clustering dan eksperimen siap diekspor."
+                grouped=filtered.groupby("n_clusters",as_index=False).agg(
+                    inertia=("inertia","mean"),
+                    silhouette_score=("silhouette_score","mean"),
+                    davies_bouldin_index=("davies_bouldin_index","mean")
                 )
+                st.markdown("#### Perubahan metrik terhadap jumlah cluster")
+                g1,g2,g3=st.columns(3)
+                for col,key,title,color in [
+                    (g1,"inertia","Inertia","#E87524"),
+                    (g2,"silhouette_score","Silhouette Score","#253B5A"),
+                    (g3,"davies_bouldin_index","Davies-Bouldin","#7890A8")
+                ]:
+                    with col:
+                        st.markdown(f"**{title}**")
+                        fig=px.line(grouped,x="n_clusters",y=key,markers=True)
+                        fig.update_traces(line_color=color,marker_color=color)
+                        fig.update_layout(title=f"{title} terhadap jumlah cluster",height=260,margin=dict(l=5,r=5,t=45,b=5),xaxis_title="Jumlah cluster (K)",yaxis_title=title)
+                        st.plotly_chart(fig,use_container_width=True)
+                st.markdown("#### Rata-rata metrik untuk setiap nilai K")
+                st.dataframe(grouped.round(5),use_container_width=True,hide_index=True)
+                st.caption("Silhouette lebih tinggi umumnya lebih baik; Davies-Bouldin lebih rendah umumnya lebih baik. Inertia digunakan untuk melihat pola penurunan pada metode Elbow.")
+                elbow_path = ROOT / "kontribusi" / "hindi" / "evaluasi" / "elbow_k1_k10.csv"
+                if elbow_path.exists():
+                    try:
+                        elbow_reference = pd.read_csv(elbow_path)
+                        # Nama kolom mengikuti artefak kontribusi: fs, pp, k, inertia_mean.
+                        elbow_reference = elbow_reference.rename(columns={"fs": "feature_set", "pp": "preprocessing", "k": "n_clusters", "inertia_mean": "inertia"})
+                        required_elbow = {"feature_set", "preprocessing", "n_clusters", "inertia"}
+                        if required_elbow.issubset(elbow_reference.columns):
+                            elbow_subset = elbow_reference[(elbow_reference.feature_set == fs) & (elbow_reference.preprocessing == prep)].copy()
+                            if not elbow_subset.empty:
+                                elbow_subset = elbow_subset.sort_values("n_clusters")
+                                st.markdown("#### Kurva Elbow dengan baseline K=1")
+                                elbow_fig = px.line(elbow_subset, x="n_clusters", y="inertia", markers=True)
+                                elbow_fig.update_layout(title=f"Elbow {fs} · {prep} (artefak evaluasi K=1–10)", xaxis_title="Jumlah cluster (K)", yaxis_title="Inertia", height=320, margin=dict(l=10,r=10,t=50,b=10))
+                                st.plotly_chart(elbow_fig, use_container_width=True)
+                                st.caption("Kurva ini memakai artefak elbow_k1_k10.csv agar baseline K=1 terlihat. K=1 tidak ditambahkan ke 1.080 percobaan utama (K=2–10).")
+                    except Exception as elbow_error:
+                        st.warning(f"Artefak Elbow K=1–10 tidak dapat dibaca: {elbow_error}")
+            st.divider()
+            st.markdown("#### Perbandingan kelompok fitur")
+            kfs=st.selectbox("Jumlah K",list(range(2,11)),index=1,key="eval_kfs")
+            comp_fs=results[(results.preprocessing==prep)&(results.n_clusters==kfs)].groupby("feature_set",as_index=False)[["inertia","silhouette_score","davies_bouldin_index"]].mean()
+            st.markdown("##### Tabel metrik berdasarkan Feature Set")
+            st.dataframe(comp_fs.round(5),use_container_width=True,hide_index=True)
+            st.caption("Rata-rata metrik untuk setiap Feature Set pada preprocessing dan K yang dipilih.")
+            st.markdown("#### Perbandingan metode preprocessing")
+            fs_p=st.selectbox("Feature Set pembanding",["FS1","FS2","FS3","FS4"],key="eval_fs_p")
+            comp_p=results[(results.feature_set==fs_p)&(results.n_clusters==kfs)].groupby("preprocessing",as_index=False)[["inertia","silhouette_score","davies_bouldin_index"]].mean()
+            st.markdown("##### Tabel metrik berdasarkan preprocessing")
+            st.dataframe(comp_p.round(5),use_container_width=True,hide_index=True)
+            st.caption("Rata-rata metrik untuk setiap metode preprocessing pada Feature Set dan K yang dipilih.")
+            with st.expander("Tampilkan seluruh hasil eksperimen"):
+                st.markdown("#### Tabel seluruh hasil eksperimen")
+                st.dataframe(results,use_container_width=True,height=500,hide_index=True)
+            st.download_button("Unduh seluruh hasil eksperimen (CSV)",data=dataframe_to_csv_bytes(results),file_name="hasil_evaluasi_kmeans.csv",mime="text/csv")
 
-                # Informasi ringkas data yang akan diekspor.
-                col1, col2, col3 = st.columns(3)
-
-                with col1:
-                    st.metric(
-                        "Jumlah Nasabah",
-                        f"{len(clustered_df):,}"
-                    )
-
-                with col2:
-                    st.metric(
-                        "Jumlah Cluster",
-                        clustered_df["Cluster"].nunique()
-                    )
-
-                with col3:
-                    st.metric(
-                        "Jumlah Eksperimen",
-                        f"{len(experiment_results_df):,}"
-                    )
-
+            comparison_path = ROOT / "results" / "perbandingan" / "perbandingan_20_fitting.csv"
+            summary_path = ROOT / "results" / "perbandingan" / "ringkasan_perbandingan.csv"
+            if comparison_path.exists() and summary_path.exists():
                 st.divider()
+                section_title("Perbandingan K-Means dan K-Medoids", "Hasil eksperimen pembanding yang tersedia; konfigurasi mengikuti berkas metadata eksperimen.")
+                comparison = pd.read_csv(comparison_path)
+                summary = pd.read_csv(summary_path, index_col=0)
+                st.caption("Konfigurasi pembanding: FS1 · P2 · K=3 · 10 random state untuk setiap algoritma.")
+                if not comparison.empty and {"metode", "silhouette", "dbi", "waktu_clustering"}.issubset(comparison.columns):
+                    st.markdown("#### Ringkasan hasil per algoritma")
+                    st.dataframe(summary.reset_index(names="Metode").round(5), use_container_width=True, hide_index=True)
+                    comp_long = comparison.groupby("metode", as_index=False).agg(
+                        silhouette_rata=("silhouette", "mean"),
+                        dbi_rata=("dbi", "mean"),
+                        waktu_rata=("waktu_clustering", "mean"),
+                    )
+                    st.markdown("#### Rata-rata metrik setiap algoritma")
+                    st.dataframe(comp_long.round(5), use_container_width=True, hide_index=True)
+                    st.caption("Silhouette dan Davies-Bouldin mengukur kualitas pemisahan cluster; waktu menunjukkan durasi proses clustering.")
+                    st.download_button("Unduh hasil perbandingan 20 fitting (CSV)", data=dataframe_to_csv_bytes(comparison), file_name="perbandingan_kmeans_kmedoids.csv", mime="text/csv")
+                else:
+                    st.warning("Format file perbandingan belum sesuai dengan kolom yang diperlukan.")
+            else:
+                st.caption("Hasil pembanding K-Means dan K-Medoids belum tersedia.")
+        except Exception as exc:
+            st.error(f"Hasil evaluasi tidak dapat ditampilkan: {exc}")
 
-                # -----------------------------------------
-                # EKSPOR DATASET CLUSTERING
-                # -----------------------------------------
-                st.subheader("1. Dataset Hasil Clustering")
-
-                st.write(
-                    "Unduh dataset nasabah yang telah dilengkapi "
-                    "dengan label cluster."
+# ---------- Cluster profiling ----------
+elif page == "Cluster Profiling":
+    page_header("05 · INTERPRETATION", "Cluster Profiling", "Pahami karakteristik demografis dan finansial dari hasil K-Means maupun K-Medoids.")
+    clustered=st.session_state.clustered_dataset
+    if clustered is None:
+        show_empty_state("Belum ada hasil clustering.","Jalankan preprocessing dan salah satu model clustering terlebih dahulu.")
+    else:
+        distribution=get_cluster_distribution(clustered).reset_index()
+        distribution.columns=["Cluster","Jumlah Nasabah","Persentase (%)"]
+        profiles=get_cluster_profile(clustered)
+        metric_cards([("Total nasabah",f"{len(clustered):,}",None),("Jumlah cluster",str(clustered.Cluster.nunique()),None),("Model",st.session_state.clustering_model_name or "Tidak diketahui",None)])
+        if st.session_state.clustering_config:
+            cfg = st.session_state.clustering_config
+            st.caption(f"Hasil dari {cfg.get('model')} · {cfg.get('feature_set')} · {cfg.get('preprocessing')} · K={cfg.get('n_clusters')} · seed={cfg.get('random_state')}.")
+        insights = []
+        for feature, friendly_name in [("Income", "pendapatan"), ("CCAvg", "rata-rata pengeluaran kartu kredit"), ("Age", "usia")]:
+            if feature in profiles["mean"].columns and not profiles["mean"].empty:
+                high_cluster = profiles["mean"][feature].idxmax()
+                low_cluster = profiles["mean"][feature].idxmin()
+                high_value = profiles["mean"].loc[high_cluster, feature]
+                low_value = profiles["mean"].loc[low_cluster, feature]
+                insights.append(
+                    f"Cluster {high_cluster} memiliki {friendly_name} rata-rata tertinggi ({high_value:,.2f}), "
+                    f"sedangkan Cluster {low_cluster} terendah ({low_value:,.2f})."
                 )
+        if insights:
+            st.markdown("**Karakteristik utama segmen**")
+            st.write(" ".join(insights[:2]))
+        left,right=st.columns([1,1])
+        with left:
+            section_title("Distribusi anggota")
+            st.markdown("#### Tabel distribusi anggota cluster")
+            st.dataframe(distribution,use_container_width=True,hide_index=True)
+            largest = distribution.sort_values("Jumlah Nasabah", ascending=False).iloc[0]
+            st.caption(f"Cluster {largest['Cluster']} merupakan kelompok terbesar, mencakup {largest['Persentase (%)']:.2f}% nasabah.")
+        with right:
+            fig=px.bar(distribution,x="Cluster",y="Jumlah Nasabah",text="Persentase (%)",color="Cluster",color_discrete_sequence=["#E87524","#253B5A","#F4A261","#7890A8"])
+            fig.update_layout(title="Jumlah nasabah pada setiap cluster", xaxis_title="Cluster", yaxis_title="Jumlah nasabah")
+            fig.update_layout(height=300,showlegend=False,margin=dict(l=5,r=5,t=30,b=5))
+            st.plotly_chart(fig,use_container_width=True)
+        t1,t2=st.tabs(["Profil rata-rata","Profil median"])
+        with t1:
+            st.markdown("#### Rata-rata setiap fitur pada tiap cluster")
+            st.dataframe(profiles["mean"],use_container_width=True)
+            st.caption("Rata-rata menggambarkan nilai tipikal, tetapi dapat berubah karena nilai ekstrem.")
+            mean_values = profiles["mean"].astype(float)
+            span = mean_values.max(axis=0) - mean_values.min(axis=0)
+            normalized = mean_values.subtract(mean_values.min(axis=0), axis=1).divide(span.replace(0, 1), axis=1)
+            normalized.loc[:, span[span == 0].index] = 0.5
+            fig=px.imshow(normalized.T,aspect="auto",color_continuous_scale="Oranges",zmin=0,zmax=1,text_auto=".2f")
+            fig.update_layout(height=430,margin=dict(l=10,r=10,t=15,b=10),
+                coloraxis_colorbar_title="Relatif")
+            st.plotly_chart(fig,use_container_width=True)
+            st.caption("Warna lebih terang menunjukkan rata-rata relatif lebih tinggi untuk fitur yang sama.")
+        with t2:
+            st.markdown("#### Median setiap fitur pada tiap cluster")
+            st.dataframe(profiles["median"],use_container_width=True)
+            st.caption("Median adalah nilai tengah dan lebih tahan terhadap nilai ekstrem.")
+        cluster_id=st.selectbox("Pilih cluster untuk ditinjau",sorted(clustered.Cluster.unique()))
+        selected=clustered[clustered.Cluster==cluster_id]
+        st.markdown(f"#### Detail Cluster {cluster_id}")
+        st.caption(f"{len(selected):,} nasabah · {len(selected)/len(clustered)*100:.2f}% dari seluruh data")
+        st.dataframe(pd.DataFrame({"Fitur":profiles["mean"].columns,"Rata-rata":profiles["mean"].loc[cluster_id].values,"Median":profiles["median"].loc[cluster_id].values}),use_container_width=True,hide_index=True)
+        st.caption("Nilai ditampilkan dalam satuan asli dataset.")
+        st.download_button("Unduh profil rata-rata (CSV)", data=dataframe_to_csv_bytes(profiles["mean"].reset_index()),
+            file_name="profil_rata_rata_cluster.csv", mime="text/csv")
 
-                csv_clustered = dataframe_to_csv_bytes(
-                    clustered_df
+# ---------- Export ----------
+elif page == "Export":
+    page_header("06 · REPORTING", "Export Results", "Unduh dataset berlabel, metrik, dan laporan hasil segmentasi.")
+    clustered=st.session_state.clustered_dataset
+    config=st.session_state.clustering_config
+    if clustered is None or "Cluster" not in clustered.columns:
+        show_empty_state("Belum ada dataset yang memiliki label cluster.","Jalankan K-Means atau K-Medoids terlebih dahulu.")
+    else:
+        try:
+            experiments = pd.read_csv(RESULTS_PATH) if RESULTS_PATH.exists() else pd.DataFrame()
+            metric_cards([("Nasabah",f"{len(clustered):,}",None),("Cluster",str(clustered.Cluster.nunique()),None),("Eksperimen batch K-Means",f"{len(experiments):,}" if not experiments.empty else "Tidak tersedia",None)])
+            with st.container(border=True):
+                st.markdown("#### 01 · Dataset hasil clustering")
+                st.write("Dataset asli yang dilengkapi kolom label Cluster.")
+                st.download_button("Unduh CSV clustering",data=dataframe_to_csv_bytes(clustered),file_name="dataset_hasil_clustering.csv",mime="text/csv",use_container_width=True)
+            with st.container(border=True):
+                st.markdown("#### 03 · Hasil evaluasi eksperimen batch")
+                st.write("Metrik evaluasi dari setiap percobaan K-Means.")
+                if not experiments.empty:
+                    st.download_button("Unduh CSV eksperimen",data=dataframe_to_csv_bytes(experiments),file_name="hasil_evaluasi_eksperimen_kmeans.csv",mime="text/csv",use_container_width=True)
+                else:
+                    st.caption("Hasil eksperimen batch tidak ditemukan; ekspor hasil clustering tetap dapat dilakukan.")
+            comparison_path = ROOT / "results" / "perbandingan" / "perbandingan_20_fitting.csv"
+            if comparison_path.exists():
+                comparison_export = pd.read_csv(comparison_path)
+                with st.container(border=True):
+                    st.markdown("#### 04 · Perbandingan K-Means dan K-Medoids")
+                    st.write("Metrik hasil pengujian K-Means dan K-Medoids.")
+                    st.download_button("Unduh CSV perbandingan model", data=dataframe_to_csv_bytes(comparison_export),
+                        file_name="perbandingan_kmeans_kmedoids_20_fitting.csv", mime="text/csv", use_container_width=True)
+            with st.container(border=True):
+                st.markdown("#### 05 · Laporan lengkap")
+                st.write("Laporan mencakup dataset berlabel, distribusi cluster, profil rata-rata dan median, serta hasil evaluasi yang tersedia.")
+                excel_experiments = experiments if not experiments.empty else pd.DataFrame({"Informasi": ["Hasil eksperimen batch tidak tersedia."]})
+                export_config = dict(config or {})
+                export_config["model"] = st.session_state.clustering_model_name or export_config.get("model", "Tidak diketahui")
+                export_config["jumlah_nasabah"] = len(clustered)
+                export_config["jumlah_cluster"] = int(clustered["Cluster"].nunique())
+                comparison_path = ROOT / "results" / "perbandingan" / "perbandingan_20_fitting.csv"
+                comparison_export = pd.read_csv(comparison_path) if comparison_path.exists() else None
+                excel=create_excel_export(
+                    clustered_df=clustered,
+                    experiment_results_df=excel_experiments,
+                    configuration=export_config,
+                    comparison_results_df=comparison_export,
                 )
+                st.download_button("Unduh laporan lengkap (Excel)",data=excel,file_name="laporan_lengkap_clustering.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",use_container_width=True)
+        except Exception as exc:
+            st.error(f"File ekspor gagal disiapkan: {exc}")
 
-                st.download_button(
-                    label="Unduh Dataset Clustering (CSV)",
-                    data=csv_clustered,
-                    file_name="dataset_hasil_clustering.csv",
-                    mime="text/csv",
-                    use_container_width=True,
-                )
-
-                st.divider()
-
-                # -----------------------------------------
-                # EKSPOR HASIL EKSPERIMEN
-                # -----------------------------------------
-                st.subheader("2. Hasil Evaluasi Eksperimen")
-
-                st.write(
-                    "Unduh seluruh hasil eksperimen K-Means "
-                    "yang telah dijalankan."
-                )
-
-                csv_experiments = dataframe_to_csv_bytes(
-                    experiment_results_df
-                )
-
-                st.download_button(
-                    label="Unduh Hasil Eksperimen (CSV)",
-                    data=csv_experiments,
-                    file_name="hasil_evaluasi_eksperimen.csv",
-                    mime="text/csv",
-                    use_container_width=True,
-                )
-
-                st.divider()
-
-                # -----------------------------------------
-                # EKSPOR LAPORAN LENGKAP EXCEL
-                # -----------------------------------------
-                st.subheader("3. Laporan Lengkap Analisis")
-
-                st.write(
-                    "Unduh laporan lengkap dalam satu file Excel "
-                    "yang terdiri dari enam lembar kerja, meliputi "
-                    "dataset clustering, distribusi cluster, profil "
-                    "rata-rata, profil median, evaluasi eksperimen, "
-                    "dan konfigurasi clustering."
-                )
-
-                excel_bytes = create_excel_export(
-                    clustered_df=clustered_df,
-                    experiment_results_df=experiment_results_df,
-                    configuration=configuration,
-                )
-
-                st.download_button(
-                    label="Unduh Laporan Lengkap (Excel)",
-                    data=excel_bytes,
-                    file_name="laporan_lengkap_clustering.xlsx",
-                    mime=(
-                        "application/vnd.openxmlformats-officedocument."
-                        "spreadsheetml.sheet"
-                    ),
-                    use_container_width=True,
-                )
-
-        except Exception as e:
-            st.error(
-                f"Terjadi kesalahan saat menyiapkan file ekspor: {e}"
-            )
-
-
-
-# =====================================================
-# 13. FOOTER
-# =====================================================
-
-st.sidebar.divider()
-
-st.sidebar.caption(
-    "Kelompok 4 | Proyek Sains Data"
-)
-
-st.sidebar.caption(
-    "K-Means Customer Segmentation"
-)
+footer_model = st.session_state.clustering_model_name or "K-Means / K-Medoids"
+st.markdown(f'<div class="footer">Kelompok 4 · Customer Segmentation Dashboard · {footer_model}</div>', unsafe_allow_html=True)

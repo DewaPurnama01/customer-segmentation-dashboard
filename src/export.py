@@ -97,6 +97,7 @@ def create_excel_export(
     clustered_df,
     experiment_results_df,
     configuration=None,
+    comparison_results_df=None,
 ):
     """
     Membuat laporan lengkap hasil clustering dalam format Excel.
@@ -190,6 +191,16 @@ def create_excel_export(
             sheet_name="Konfigurasi",
             index=False,
         )
+
+        if comparison_results_df is not None:
+            if not isinstance(comparison_results_df, pd.DataFrame):
+                raise TypeError("Hasil perbandingan harus berupa pandas DataFrame.")
+            if not comparison_results_df.empty:
+                comparison_results_df.to_excel(
+                    writer,
+                    sheet_name="Perbandingan Model",
+                    index=False,
+                )
 
     output.seek(0)
 
