@@ -891,7 +891,7 @@ elif page == "Export":
                 st.write("Dataset asli yang dilengkapi kolom label Cluster.")
                 st.download_button("Unduh CSV clustering",data=dataframe_to_csv_bytes(clustered),file_name="dataset_hasil_clustering.csv",mime="text/csv",use_container_width=True)
             with st.container(border=True):
-                st.markdown("#### 03 · Hasil evaluasi eksperimen batch")
+                st.markdown("#### 02 · Hasil evaluasi eksperimen batch")
                 st.write("Metrik evaluasi dari setiap percobaan K-Means.")
                 if not experiments.empty:
                     st.download_button("Unduh CSV eksperimen",data=dataframe_to_csv_bytes(experiments),file_name="hasil_evaluasi_eksperimen_kmeans.csv",mime="text/csv",use_container_width=True)
@@ -901,12 +901,12 @@ elif page == "Export":
             if comparison_path.exists():
                 comparison_export = pd.read_csv(comparison_path)
                 with st.container(border=True):
-                    st.markdown("#### 04 · Perbandingan K-Means dan K-Medoids")
+                    st.markdown("#### 03 · Perbandingan K-Means dan K-Medoids")
                     st.write("Metrik hasil pengujian K-Means dan K-Medoids.")
                     st.download_button("Unduh CSV perbandingan model", data=dataframe_to_csv_bytes(comparison_export),
                         file_name="perbandingan_kmeans_kmedoids_20_fitting.csv", mime="text/csv", use_container_width=True)
             with st.container(border=True):
-                st.markdown("#### 05 · Laporan lengkap")
+                st.markdown("#### 04 · Laporan lengkap")
                 st.write("Laporan mencakup dataset berlabel, distribusi cluster, profil rata-rata dan median, serta hasil evaluasi yang tersedia.")
                 excel_experiments = experiments if not experiments.empty else pd.DataFrame({"Informasi": ["Hasil eksperimen batch tidak tersedia."]})
                 export_config = dict(config or {})
